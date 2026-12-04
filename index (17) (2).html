@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Прополка: зоны огорода</title>
+<style>
+  :root { --bg:#fff; --fg:#1d1d1b; --muted:#6b6b66; --card:#f2f1ec; --line:#d8d6cc; --accent:#2f7d32; --warn:#d9822b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161715; --fg:#ecebe5; --muted:#9a998f; --card:#232420; --line:#3a3b35; --accent:#6fbf73; --warn:#e0954a; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; margin:0; }
+  body { display:flex; flex-direction:column; height:100dvh; font:16px/1.35 system-ui, sans-serif; background:var(--bg); color:var(--fg); overflow:hidden; }
+  button, .btn, input, select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+  .btn { display:inline-block; }
+  button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { color:#c0392b; }
+  input[type=color] { width:42px; height:36px; padding:2px; }
+  input[type=number] { width:70px; }
+  input[type=date] { min-width:0; }
+  .small { color:var(--muted); font-size:13px; }
+  .warn { color:var(--warn); font-weight:600; }
+
+  #top { position:relative; padding:6px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:6px; z-index:20; background:var(--bg); }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  #menu { display:none; position:absolute; top:100%; left:6px; right:6px; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; flex-direction:column; gap:10px; box-shadow:0 8px 24px rgba(0,0,0,.25); z-index:30; max-height:75dvh; overflow:auto; }
+  #menu.open { display:flex; }
+
+  #view { flex:1; min-height:0; position:relative; overflow:hidden; background:#111; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  #stage { position:absolute; left:0; top:0; transform-origin:0 0; display:none; }
+  #stage img { display:block; width:100%; height:100%; pointer-events:none; -webkit-user-drag:none; }
+  #hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:24px; color:#bbb; pointer-events:none; }
+  #zbtns { position:absolute; right:8px; top:8px; display:flex; flex-direction:column; gap:6px; z-index:10; }
+  #zbtns button { width:40px; height:40px; padding:0; font-size:20px; opacity:.85; }
+  #toast { display:none; position:absolute; top:8px; left:8px; max-width:calc(100% - 64px); align-items:center; gap:10px; background:#222; color:#fff; padding:8px 12px; border-radius:10px; z-index:12; font-size:14px; }
+  #toast button { padding:4px 10px; }
+
+  .z { position:absolute; pointer-events:none; }
+  .z .f { position:absolute; inset:0; border-style:solid; border-width:calc(2px * var(--inv)); border-radius:calc(3px * var(--inv)); overflow:hidden; }
+  .z .f span { position:absolute; left:0; top:0; font-size:calc(12px * var(--inv)); font-weight:600; color:#fff; background:rgba(0,0,0,.55); padding:calc(1px * var(--inv)) calc(5px * var(--inv)); border-radius:0 0 calc(4px * var(--inv)) 0; white-space:nowrap; }
+  .z.sel .f { outline:calc(2px * var(--inv)) dashed #fff; outline-offset:calc(-5px * var(--inv)); }
+  .z.act .f { outline:calc(3px * var(--inv)) solid #ffeb3b; outline-offset:calc(-5px * var(--inv)); }
+  .z .h { display:none; position:absolute; width:calc(30px * var(--inv)); height:calc(30px * var(--inv)); margin:calc(-15px * var(--inv)) 0 0 calc(-15px * var(--inv)); border-radius:50%; background:#fff; color:#000; font-style:normal; font-size:calc(16px * var(--inv)); line-height:1; align-items:center; justify-content:center; box-shadow:0 0 0 calc(2px * var(--inv)) rgba(0,0,0,.55); transform:rotate(calc(-1 * var(--r))); }
+  .z.sel .h { display:flex; }
+  .h.tl { left:0; top:0; } .h.tr { left:100%; top:0; } .h.bl { left:0; top:100%; } .h.br { left:100%; top:100%; }
+  #draft { display:none; position:absolute; z-index:5; pointer-events:none; border:calc(2px * var(--inv)) dashed #fff; background:rgba(255,255,255,.25); }
+
+  .sheet { display:none; position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px; z-index:15; box-shadow:0 -4px 16px rgba(0,0,0,.25); flex-direction:column; gap:8px; }
+  .sheet.open { display:flex; }
+  #listPanel { max-height:55dvh; overflow:auto; }
+  .line { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  #pName { flex:1; min-width:100px; }
+  .lrow { display:flex; align-items:center; gap:10px; padding:6px 8px; background:var(--card); border-radius:8px; }
+  .lrow .rn { flex:1; min-width:0; }
+  .lrow b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dot { width:16px; height:16px; border-radius:4px; flex:none; border:2px solid; }
+  .bar { height:5px; background:var(--line); border-radius:3px; overflow:hidden; margin:3px 0; }
+  .bar i { display:block; height:100%; }
+  .lrow button { padding:6px 12px; }
+
+  #palette { display:none; position:fixed; z-index:40; width:186px; flex-wrap:wrap; gap:6px; padding:8px; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
+  .sw { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); padding:0; }
+</style>
+</head>
+<body>
+
+<div id="top">
+  <div class="row">
+    <label class="btn" title="Фото">📷<input id="file" type="file" accept="image/*" hidden></label>
+    <button id="mDraw" class="on">✏️ Разметка</button>
+    <button id="mWeed">👆 Полоть</button>
+    <button id="bList">📋</button>
+    <button id="bMenu">⋮</button>
+  </div>
+  <div class="row">
+    <button id="dPrev">◀</button>
+    <input id="gDate" type="date">
+    <button id="dNext">▶</button>
+    <button id="dNow">Сейчас</button>
+    <span id="shift" class="small"></span>
+  </div>
+  <div id="menu">
+    <div class="line">
+      <span>Новые зоны:</span>
+      <input id="newColor" type="color" value="#2e9e3e">
+      <label class="small">срок, дн <input id="newDays" type="number" min="1" value="14"></label>
+    </div>
+    <button id="resetAll">⟲ Сбросить все (макс. приоритет)</button>
+    <div class="line">
+      <button id="exportBtn">⬇ Сохранить в файл</button>
+      <label class="btn">⬆ Загрузить<input id="importFile" type="file" accept=".json" hidden></label>
+    </div>
+    <div class="small">
+      <b>Двумя пальцами</b> — масштаб и перемещение.<br>
+      <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Зажми угол зоны на 0,3 с и води пальцем: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер.<br>
+      <b>Полоть:</b> коснись зоны — «обработана», она становится прозрачной и со временем темнеет. Один палец двигает карту.<br>
+      <b>Дата вверху</b> — общее время приложения. По умолчанию это реальное время (идёт и когда приложение закрыто). Её можно мотать вперёд, чтобы увидеть будущее, или назад, чтобы отметить прошлое.
+    </div>
+  </div>
+</div>
+
+<div id="view">
+  <div id="stage"><img id="img" alt=""><div id="draft"></div></div>
+  <div id="hint">Нажми «📷», выбери фото огорода,<br>потом размечай зоны в режиме «Разметка».</div>
+  <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
+  <div id="toast"></div>
+</div>
+
+<div id="panel" class="sheet">
+  <div class="line">
+    <input id="pName" type="text" placeholder="Название">
+    <input id="pColor" type="color">
+    <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
+  </div>
+  <div class="line">
+    <label class="small">Обработана <input id="pDone" type="date"></label>
+    <button id="pNow">✓ Сейчас</button>
+    <button id="pUrgent">⟲ Срочно</button>
+  </div>
+  <div class="line">
+    <button id="pDel" class="danger">🗑 Удалить</button>
+    <button id="pClose">Готово</button>
+    <span id="pInfo" class="small"></span>
+  </div>
+</div>
+
+<div id="listPanel" class="sheet"></div>
+<div id="palette"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const view = $('view'), stage = $('stage'), img = $('img'), draft = $('draft');
+const panel = $('panel'), listPanel = $('listPanel'), menu = $('menu'), palette = $('palette');
+const KEY = 'weedZones.v1', DAY = 86400000;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+let state = { img:null, W:0, H:0, zones:[], offset:0, seq:0 };
+let mode = 'draw', selId = null;
+const T = { x:0, y:0, s:1 };
+let fitS = 1;
+const els = new Map();
+
+/* ---------- time ---------- */
+const gnow = () => Date.now() + (state.offset || 0);
+function iso(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const urgency = z => z.done == null ? 1 : clamp((gnow() - z.done) / (z.days * DAY), 0, 1);
+function shortAge(z) {
+  if (z.done == null) return '❗';
+  const d = (gnow() - z.done) / DAY;
+  if (d < 0) return '—';
+  return d < 1 ? Math.floor(d * 24) + 'ч' : Math.floor(d) + 'д';
+}
+function longAge(z) {
+  if (z.done == null) return 'не обработана — макс. приоритет';
+  const d = (gnow() - z.done) / DAY;
+  const a = d < 0 ? 'в будущем' : d < 1 ? Math.floor(d * 24) + ' ч назад' : Math.floor(d) + ' дн назад';
+  return `обработана ${a} · срок ${z.days} дн · ${Math.round(urgency(z) * 100)}%`;
+}
+function hexToRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/* ---------- storage ---------- */
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { alert('Не удалось сохранить в браузере (мало места). Используй «Сохранить в файл».'); }
+}
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) Object.assign(state, s); } catch (e) {}
+}
+function migrate() {
+  const W = state.W, H = state.H;
+  for (const z of state.zones) {
+    if (z.cx === undefined && z.x !== undefined) {           // старый формат (доли изображения)
+      z.cx = (z.x + z.w / 2) * W; z.cy = (z.y + z.h / 2) * H;
+      z.w *= W; z.h *= H;
+      delete z.x; delete z.y;
+    }
+    if (z.t !== undefined) { z.done = z.t; z.created = z.t; delete z.t; }
+    if (z.done === undefined) z.done = null;
+    if (!z.created) z.created = gnow();
+    z.rot = z.rot || 0;
+  }
+  state.seq = Math.max(state.seq || 0, state.zones.length);
+}
+
+/* ---------- view transform ---------- */
+function applyT() {
+  const r = view.getBoundingClientRect();
+  T.x = clamp(T.x, r.width * 0.15 - state.W * T.s, r.width * 0.85);
+  T.y = clamp(T.y, r.height * 0.15 - state.H * T.s, r.height * 0.85);
+  stage.style.transform = `translate(${T.x}px,${T.y}px) scale(${T.s})`;
+  stage.style.setProperty('--inv', 1 / T.s);
+}
+function calcFit() {
+  const r = view.getBoundingClientRect();
+  fitS = Math.min(r.width / state.W, r.height / state.H);
+  return r;
+}
+function fit() {
+  if (!state.W) return;
+  const r = calcFit();
+  T.s = fitS; T.x = (r.width - state.W * fitS) / 2; T.y = (r.height - state.H * fitS) / 2;
+  applyT();
+}
+function zoomAt(cx, cy, k) {
+  const r = view.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
+  const s = clamp(T.s * k, fitS * 0.5, 10);
+  T.x = px - (px - T.x) * (s / T.s); T.y = py - (py - T.y) * (s / T.s); T.s = s;
+  applyT();
+}
+function focusZone(z) {
+  const r = view.getBoundingClientRect();
+  const size = Math.max(z.w, z.h) * 1.7;
+  const s = clamp(Math.min(r.width, r.height * 0.6) / size, fitS, 6);
+  T.s = s; T.x = r.width / 2 - s * z.cx; T.y = r.height * 0.35 - s * z.cy;
+  applyT();
+}
+const toStage = (cx, cy) => { const r = view.getBoundingClientRect(); return { x:(cx - r.left - T.x) / T.s, y:(cy - r.top - T.y) / T.s }; };
+const clampPt = p => ({ x:clamp(p.x, 0, state.W), y:clamp(p.y, 0, state.H) });
+window.addEventListener('resize', () => { if (state.W) { calcFit(); applyT(); } });
+view.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive:false });
+view.addEventListener('contextmenu', e => e.preventDefault());
+$('zIn').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.4); };
+$('zOut').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.4); };
+$('zFit').onclick = fit;
+
+/* ---------- rendering ---------- */
+function makeZoneEl() {
+  const el = document.createElement('div'); el.className = 'z';
+  el.innerHTML = '<div class="f"><span></span></div><i class="h tl">✥</i><i class="h tr">⟳</i><i class="h bl">🎨</i><i class="h br">⤡</i>';
+  return el;
+}
+function updateZoneEl(z, el) {
+  const u = urgency(z), s = el.style;
+  s.left = z.cx + 'px'; s.top = z.cy + 'px'; s.width = z.w + 'px'; s.height = z.h + 'px';
+  s.transform = `translate(-50%,-50%) rotate(${z.rot}deg)`;
+  s.setProperty('--r', z.rot + 'deg');
+  const f = el.firstChild;
+  f.style.background = hexToRgba(z.color, 0.08 + 0.77 * u);
+  f.style.borderColor = z.color;
+  f.firstChild.textContent = `${z.name || 'Зона'} · ${shortAge(z)}`;
+  el.classList.toggle('sel', z.id === selId && mode === 'draw');
+}
+function renderZones() {
+  const ids = new Set(state.zones.map(z => z.id));
+  for (const [id, el] of els) if (!ids.has(id)) { el.remove(); els.delete(id); }
+  for (const z of state.zones) {
+    let el = els.get(z.id);
+    if (!el) { el = makeZoneEl(); stage.appendChild(el); els.set(z.id, el); }
+    updateZoneEl(z, el);
+  }
+}
+function renderList() {
+  const key = z => z.done == null ? Infinity : (gnow() - z.done) / (z.days * DAY);
+  const sorted = [...state.zones].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    return ka === kb ? (a.created || 0) - (b.created || 0) : kb - ka;
+  });
+  listPanel.innerHTML = '';
+  const h = document.createElement('div'); h.className = 'small';
+  h.textContent = sorted.length ? 'Сначала самые срочные. Нажми на зону, чтобы показать её на карте.' : 'Зон пока нет.';
+  listPanel.appendChild(h);
+  for (const z of sorted) {
+    const u = urgency(z);
+    const r = document.createElement('div'); r.className = 'lrow';
+    r.innerHTML = `<div class="dot" style="border-color:${z.color};background:${hexToRgba(z.color, 0.15 + 0.8 * u)}"></div>
+      <div class="rn"><b>${esc(z.name || 'Зона')}</b><div class="bar"><i style="width:${Math.round(u * 100)}%;background:${z.color}"></i></div><span class="small">${longAge(z)}</span></div>
+      <button class="ok">✓</button>`;
+    r.onclick = () => { listPanel.classList.remove('open'); focusZone(z); if (mode === 'draw') select(z.id); };
+    r.querySelector('.ok').onclick = e => { e.stopPropagation(); markDone(z); };
+    listPanel.appendChild(r);
+  }
+}
+function syncTime() {
+  const v = iso(gnow());
+  if ($('gDate').value !== v) $('gDate').value = v;
+  const dd = Math.round((state.offset || 0) / DAY);
+  const b = $('shift');
+  b.textContent = dd ? `сдвиг ${dd > 0 ? '+' : ''}${dd} дн` : 'реальное время';
+  b.className = dd ? 'warn' : 'small';
+}
+function renderAll() {
+  $('hint').style.display = state.img ? 'none' : 'flex';
+  stage.style.display = state.img ? 'block' : 'none';
+  renderZones(); renderList(); syncTime();
+}
+
+/* ---------- selection & panel ---------- */
+const cur = () => state.zones.find(z => z.id === selId);
+function fillPanel(z) {
+  $('pName').value = z.name || ''; $('pColor').value = z.color; $('pDays').value = z.days;
+  $('pDone').value = z.done == null ? '' : iso(z.done);
+  $('pInfo').textContent = longAge(z);
+}
+function select(id) {
+  selId = id;
+  const z = cur();
+  if (z && mode === 'draw') { fillPanel(z); panel.classList.add('open'); listPanel.classList.remove('open'); }
+  else panel.classList.remove('open');
+  renderZones();
+}
+function touchZone() { const z = cur(); if (!z) return; save(); renderZones(); renderList(); $('pInfo').textContent = longAge(z); }
+$('pName').oninput = e => { const z = cur(); if (z) { z.name = e.target.value; touchZone(); } };
+$('pColor').oninput = e => { const z = cur(); if (z) { z.color = e.target.value; touchZone(); } };
+$('pDays').oninput = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); touchZone(); } };
+$('pDone').onchange = e => {
+  const z = cur(); if (!z) return;
+  z.done = e.target.value ? new Date(e.target.value + 'T12:00').getTime() : null;
+  touchZone();
+};
+$('pNow').onclick = () => { const z = cur(); if (z) { z.done = gnow(); $('pDone').value = iso(z.done); touchZone(); } };
+$('pUrgent').onclick = () => { const z = cur(); if (z) { z.done = null; $('pDone').value = ''; touchZone(); } };
+$('pDel').onclick = () => {
+  const z = cur();
+  if (z && confirm('Удалить зону «' + (z.name || '') + '»?')) { state.zones = state.zones.filter(x => x !== z); save(); select(null); renderList(); }
+};
+$('pClose').onclick = () => select(null);
+
+/* ---------- mark done / toast ---------- */
+let toastT;
+function toast(msg, undo) {
+  const t = $('toast'); t.innerHTML = '';
+  const s = document.createElement('span'); s.textContent = msg; t.appendChild(s);
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Отменить'; b.onclick = () => { undo(); t.style.display = 'none'; }; t.appendChild(b); }
+  t.style.display = 'flex';
+  clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 5000);
+}
+function markDone(z) {
+  const prev = z.done;
+  z.done = gnow(); save(); renderAll();
+  toast('«' + (z.name || 'Зона') + '» обработана', () => { z.done = prev; save(); renderAll(); });
+}
+
+/* ---------- modes / header ---------- */
+function setMode(m) {
+  mode = m;
+  $('mDraw').classList.toggle('on', m === 'draw');
+  $('mWeed').classList.toggle('on', m === 'weed');
+  hidePalette();
+  if (m === 'weed') { selId = null; panel.classList.remove('open'); }
+  renderZones();
+}
+$('mDraw').onclick = () => setMode('draw');
+$('mWeed').onclick = () => setMode('weed');
+$('bList').onclick = () => { menu.classList.remove('open'); panel.classList.remove('open'); listPanel.classList.toggle('open'); };
+$('bMenu').onclick = () => menu.classList.toggle('open');
+const closeMenu = () => menu.classList.remove('open');
+
+$('dPrev').onclick = () => { state.offset = (state.offset || 0) - DAY; save(); renderAll(); };
+$('dNext').onclick = () => { state.offset = (state.offset || 0) + DAY; save(); renderAll(); };
+$('dNow').onclick = () => { state.offset = 0; save(); renderAll(); };
+$('gDate').onchange = e => {
+  if (!e.target.value) return;
+  const d = new Date(e.target.value + 'T00:00'), n = new Date();
+  d.setHours(n.getHours(), n.getMinutes(), n.getSeconds(), 0);
+  state.offset = iso(d.getTime()) === iso(Date.now()) ? 0 : d.getTime() - Date.now();
+  save(); renderAll();
+};
+
+$('resetAll').onclick = () => {
+  if (!state.zones.length) return;
+  if (!confirm('Сбросить все зоны? Они снова станут максимально срочными.')) return;
+  state.zones.forEach(z => z.done = null); save(); closeMenu(); renderAll();
+  if (cur()) fillPanel(cur());
+};
+
+/* ---------- image ---------- */
+function setImage(src, after) {
+  const im = new Image();
+  im.onload = () => {
+    state.W = im.naturalWidth; state.H = im.naturalHeight;
+    stage.style.width = state.W + 'px'; stage.style.height = state.H + 'px';
+    img.src = src;
+    migrate(); renderAll(); fit();
+    if (after) after();
+  };
+  im.src = src;
+}
+function loadImageFile(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      const src = c.toDataURL('image/jpeg', 0.85);
+      if (state.img && state.zones.length) {
+        if (!confirm('Заменить фото? Зоны останутся на тех же местах.')) return;
+        const f = c.width / state.W;
+        state.zones.forEach(z => { z.cx *= f; z.cy *= f; z.w *= f; z.h *= f; });
+      }
+      state.img = src; save(); setImage(src);
+    };
+    im.src = rd.result;
+  };
+  rd.readAsDataURL(file);
+}
+$('file').onchange = e => { if (e.target.files[0]) loadImageFile(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('paste', e => {
+  for (const it of e.clipboardData.items) if (it.type.startsWith('image/')) { loadImageFile(it.getAsFile()); break; }
+});
+
+/* ---------- export / import ---------- */
+$('exportBtn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type:'application/json' }));
+  a.download = 'ogorod.json'; a.click();
+};
+$('importFile').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const s = JSON.parse(rd.result);
+      state = Object.assign({ img:null, W:0, H:0, zones:[], offset:0, seq:0 }, s);
+      selId = null; panel.classList.remove('open'); closeMenu(); save();
+      if (state.img) setImage(state.img); else renderAll();
+    } catch (err) { alert('Не тот файл'); }
+  };
+  rd.readAsText(f); e.target.value = '';
+};
+
+/* ---------- palette ---------- */
+['#2e9e3e', '#e53935', '#fb8c00', '#fdd835', '#1e88e5', '#8e24aa', '#00acc1', '#ffffff'].forEach(c => {
+  const b = document.createElement('button'); b.className = 'sw'; b.style.background = c;
+  b.onclick = () => pickColor(c); palette.appendChild(b);
+});
+const custom = document.createElement('input'); custom.type = 'color'; custom.value = '#2e9e3e';
+custom.onchange = () => pickColor(custom.value); palette.appendChild(custom);
+function showPalette(x, y) {
+  palette.style.display = 'flex';
+  palette.style.left = clamp(x - 93, 6, innerWidth - 192) + 'px';
+  palette.style.top = (y > 170 ? y - 150 : y + 40) + 'px';
+}
+function hidePalette() { palette.style.display = 'none'; }
+function pickColor(c) {
+  const z = cur(); if (z) { z.color = c; save(); fillPanel(z); renderZones(); renderList(); }
+  hidePalette(); if (z) panel.classList.add('open');
+}
+
+/* ---------- geometry ---------- */
+function zoneAt(p) {
+  for (let i = state.zones.length - 1; i >= 0; i--) {
+    const z = state.zones[i], th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
+    const dx = p.x - z.cx, dy = p.y - z.cy;
+    const lx = dx * co + dy * si, ly = -dx * si + dy * co;
+    if (Math.abs(lx) <= z.w / 2 && Math.abs(ly) <= z.h / 2) return z;
+  }
+  return null;
+}
+const CORNERS = [['tl', -1, -1], ['tr', 1, -1], ['bl', -1, 1], ['br', 1, 1]];
+function cornerAt(cx, cy) {
+  const r = view.getBoundingClientRect();
+  const order = [...state.zones].reverse();
+  const si0 = order.findIndex(z => z.id === selId);
+  if (si0 > 0) order.unshift(order.splice(si0, 1)[0]);
+  for (const z of order) {
+    const th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
+    const hit = z.id === selId ? 26 : clamp(Math.min(z.w, z.h) * T.s * 0.4, 14, 26);
+    for (const [k, sx, sy] of CORNERS) {
+      const lx = sx * z.w / 2, ly = sy * z.h / 2;
+      const X = r.left + T.x + (z.cx + lx * co - ly * si) * T.s;
+      const Y = r.top + T.y + (z.cy + lx * si + ly * co) * T.s;
+      if (Math.hypot(cx - X, cy - Y) <= hit) return { z, c:k };
+    }
+  }
+  return null;
+}
+
+/* ---------- gestures ---------- */
+const pts = new Map();
+let g = null, pinch = null, consumed = false;
+
+view.addEventListener('pointerdown', e => {
+  if (e.target.closest('#zbtns, #toast')) return;
+  if (e.pointerType === 'mouse' && e.button === 2) return;
+  view.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  if (!state.img) return;
+  if (pts.size === 2) { startPinch(); return; }
+  if (pts.size > 2 || consumed) return;
+  onDown(e);
+});
+view.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  if (pinch && pts.size >= 2) { doPinch(); return; }
+  if (consumed || !g || g.id !== e.pointerId) return;
+  onMove(e);
+});
+view.addEventListener('pointerup', onUp);
+view.addEventListener('pointercancel', e => {
+  pts.delete(e.pointerId);
+  cancelGesture();
+  if (pinch && pts.size < 2) pinch = null;
+  if (pts.size === 0) consumed = false;
+});
+
+function startPinch() {
+  cancelGesture(); consumed = true;
+  const [a, b] = [...pts.values()], r = view.getBoundingClientRect();
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  pinch = { d0:Math.hypot(a.x - b.x, a.y - b.y) || 1, s0:T.s, px:(mx - r.left - T.x) / T.s, py:(my - r.top - T.y) / T.s };
+}
+function doPinch() {
+  const [a, b] = [...pts.values()], r = view.getBoundingClientRect();
+  const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  T.s = clamp(pinch.s0 * d / pinch.d0, fitS * 0.5, 10);
+  T.x = mx - r.left - T.s * pinch.px; T.y = my - r.top - T.s * pinch.py;
+  applyT();
+}
+
+function onDown(e) {
+  hidePalette(); closeMenu();
+  const p = toStage(e.clientX, e.clientY);
+  g = { id:e.pointerId, sx:e.clientX, sy:e.clientY, p0:p, t0:{ x:T.x, y:T.y } };
+  if (e.pointerType === 'mouse' && (e.button === 1 || e.shiftKey)) { g.type = 'pan'; return; }
+  if (mode === 'weed') { g.type = 'weedtap'; g.z = zoneAt(p); return; }
+  g.type = 'press'; g.cn = cornerAt(e.clientX, e.clientY);
+  if (g.cn) g.timer = setTimeout(startAction, 350);
+}
+
+function startAction() {
+  if (!g || g.type !== 'press' || !g.cn) return;
+  const { z, c } = g.cn;
+  if (navigator.vibrate) navigator.vibrate(25);
+  selId = z.id; renderZones(); fillPanel(z); panel.classList.remove('open');
+  const th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
+  g.z = z;
+  if (c === 'tl') { g.type = 'move'; g.cx0 = z.cx; g.cy0 = z.cy; }
+  else if (c === 'tr') { g.type = 'rotate'; g.a0 = Math.atan2(g.p0.y - z.cy, g.p0.x - z.cx); g.r0 = z.rot; }
+  else if (c === 'br') {
+    g.type = 'resize';
+    g.ax = z.cx - (z.w / 2) * co + (z.h / 2) * si;
+    g.ay = z.cy - (z.w / 2) * si - (z.h / 2) * co;
+  } else { g.type = 'colorpress'; showPalette(g.sx, g.sy); return; }
+  els.get(z.id).classList.add('act');
+}
+
+function onMove(e) {
+  const dist = Math.hypot(e.clientX - g.sx, e.clientY - g.sy);
+  const p = toStage(e.clientX, e.clientY);
+  switch (g.type) {
+    case 'press':
+      if (dist > 10) {
+        clearTimeout(g.timer);
+        g.type = 'draw'; g.p0 = clampPt(g.p0); draft.style.display = 'block'; updateDraft(p);
+      }
+      break;
+    case 'draw': updateDraft(p); break;
+    case 'weedtap':
+      if (dist > 8) g.type = 'pan';
+      break;
+    case 'pan':
+      T.x = g.t0.x + (e.clientX - g.sx); T.y = g.t0.y + (e.clientY - g.sy); applyT();
+      break;
+    case 'move': {
+      const z = g.z;
+      z.cx = clamp(g.cx0 + p.x - g.p0.x, 0, state.W); z.cy = clamp(g.cy0 + p.y - g.p0.y, 0, state.H);
+      updateZoneEl(z, els.get(z.id)); break;
+    }
+    case 'rotate': {
+      const z = g.z;
+      let rot = g.r0 + (Math.atan2(p.y - z.cy, p.x - z.cx) - g.a0) * 180 / Math.PI;
+      const k = Math.round(rot / 15) * 15;
+      if (Math.abs(rot - k) < 3) rot = k;
+      z.rot = rot; updateZoneEl(z, els.get(z.id)); break;
+    }
+    case 'resize': {
+      const z = g.z, th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
+      const vx = p.x - g.ax, vy = p.y - g.ay, min = 20 / T.s;
+      const w = Math.max(min, vx * co + vy * si), h = Math.max(min, -vx * si + vy * co);
+      z.w = w; z.h = h;
+      z.cx = g.ax + (w / 2) * co - (h / 2) * si;
+      z.cy = g.ay + (w / 2) * si + (h / 2) * co;
+      updateZoneEl(z, els.get(z.id)); break;
+    }
+  }
+}
+function updateDraft(p) {
+  const a = g.p0, b = clampPt(p);
+  Object.assign(draft.style, { left:Math.min(a.x, b.x) + 'px', top:Math.min(a.y, b.y) + 'px', width:Math.abs(a.x - b.x) + 'px', height:Math.abs(a.y - b.y) + 'px' });
+}
+function finishDraw(p) {
+  draft.style.display = 'none';
+  const a = g.p0, b = clampPt(p);
+  const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
+  const min = 14 / T.s;
+  if (w < min || h < min) { select(null); return; }
+  const z = {
+    id:'z' + Date.now(), cx:x0 + w / 2, cy:y0 + h / 2, w, h, rot:0,
+    color:$('newColor').value, days:Math.max(1, +$('newDays').value || 14),
+    done:null, created:gnow(), name:'Зона ' + (++state.seq)
+  };
+  state.zones.push(z); save(); select(z.id); renderList();
+}
+function endAction() {
+  const z = g.z, el = els.get(z.id);
+  if (el) el.classList.remove('act');
+  save(); renderList(); fillPanel(z);
+  if (selId === z.id && mode === 'draw') panel.classList.add('open');
+}
+function cancelGesture() {
+  if (!g) return;
+  clearTimeout(g.timer);
+  if (g.type === 'draw') draft.style.display = 'none';
+  if (g.type === 'move' || g.type === 'rotate' || g.type === 'resize') endAction();
+  g = null;
+}
+function onUp(e) {
+  pts.delete(e.pointerId);
+  if (pinch && pts.size < 2) pinch = null;
+  const wasConsumed = consumed;
+  if (pts.size === 0) consumed = false;
+  if (wasConsumed || !g || g.id !== e.pointerId) return;
+  clearTimeout(g.timer);
+  const p = toStage(e.clientX, e.clientY);
+  switch (g.type) {
+    case 'press': { const z = zoneAt(g.p0); select(z ? z.id : null); break; }
+    case 'draw': finishDraw(p); break;
+    case 'weedtap': if (g.z) markDone(g.z); break;
+    case 'move': case 'rotate': case 'resize': endAction(); break;
+  }
+  g = null;
+}
+
+/* ---------- start ---------- */
+load();
+if (state.img) setImage(state.img); else renderAll();
+setInterval(renderAll, 60000);
+</script>
+</body>
+</html>
