@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прополка: зоны огорода</title>
+<style>
+  :root { --bg:#fff; --fg:#1d1d1b; --muted:#6b6b66; --card:#f2f1ec; --line:#d8d6cc; --accent:#2f7d32; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161715; --fg:#ecebe5; --muted:#9a998f; --card:#232420; --line:#3a3b35; --accent:#6fbf73; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  button, .btn, select, input[type=number] { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { color:#c0392b; }
+  input[type=color] { width:40px; height:38px; padding:2px; border:1px solid var(--line); border-radius:8px; background:var(--card); }
+  input[type=number] { width:70px; }
+  #wrap { padding:8px; }
+  #hint { color:var(--muted); padding:24px 12px; text-align:center; }
+  #stage { position:relative; display:none; width:100%; max-width:1400px; margin:0 auto; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #stage.weed { touch-action:pan-x pan-y pinch-zoom; }
+  #stage img { display:block; width:100%; height:auto; pointer-events:none; }
+  .zone { position:absolute; border:2px solid; border-radius:3px; display:flex; align-items:flex-start; justify-content:flex-start; overflow:hidden; cursor:pointer; }
+  .zone.sel { outline:3px dashed #fff; outline-offset:-5px; }
+  .zone span { font-size:12px; font-weight:600; color:#fff; background:rgba(0,0,0,.55); padding:1px 5px; border-radius:0 0 4px 0; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #draft { position:absolute; border:2px dashed #fff; background:rgba(255,255,255,.25); display:none; pointer-events:none; }
+  #panel { display:none; margin:10px auto; max-width:1400px; padding:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; gap:8px; flex-wrap:wrap; align-items:center; }
+  #panel input[type=text] { font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; width:150px; }
+  .small { color:var(--muted); font-size:13px; }
+  #list { max-width:1400px; margin:8px auto; display:flex; flex-direction:column; gap:4px; }
+  .row { display:flex; align-items:center; gap:8px; padding:6px 10px; background:var(--card); border-radius:8px; font-size:14px; }
+  .dot { width:14px; height:14px; border-radius:3px; flex:none; }
+</style>
+</head>
+<body>
+<header>
+  <label class="btn">📷 Фото<input id="file" type="file" accept="image/*" hidden></label>
+  <button id="mDraw" class="on">✏️ Разметка</button>
+  <button id="mWeed">👆 Полоть</button>
+  <input id="newColor" type="color" value="#2e9e3e" title="Цвет новых зон">
+  <label class="small">срок, дн <input id="newDays" type="number" min="1" value="14"></label>
+  <button id="resetAll">⟲ Сбросить все</button>
+  <button id="exportBtn">⬇ Сохранить</button>
+  <label class="btn">⬆ Загрузить<input id="importFile" type="file" accept=".json" hidden></label>
+</header>
+
+<div id="wrap">
+  <div id="hint">Нажми «Фото» (или вставь картинку через Ctrl+V), потом в режиме «Разметка» обведи грядки прямоугольниками.<br>В режиме «Полоть» нажатие на зону сбрасывает её таймер: она снова станет прозрачной. Чем непрозрачнее зона, тем срочнее её полоть.</div>
+  <div id="stage"><img id="img" alt=""><div id="draft"></div></div>
+  <div id="panel">
+    <input id="pName" type="text" placeholder="Название">
+    <input id="pColor" type="color">
+    <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
+    <button id="pReset">Сбросить таймер</button>
+    <button id="pDel" class="danger">Удалить</button>
+    <button id="pClose">Готово</button>
+  </div>
+  <div id="list"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const stage = $('stage'), img = $('img'), draft = $('draft'), panel = $('panel');
+const KEY = 'weedZones.v1';
+const DAY = 86400000;
+let state = { img: null, zones: [] };
+let mode = 'draw', selId = null;
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { alert('Не удалось сохранить в браузере (мало места). Используй «Сохранить» в файл.'); }
+}
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) state = s; } catch (e) {}
+}
+
+function hexToRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function urgency(z) { return Math.min(1, (Date.now() - z.t) / (z.days * DAY)); }
+function fmtAge(z) {
+  const d = (Date.now() - z.t) / DAY;
+  return d < 1 ? Math.floor(d * 24) + ' ч' : Math.floor(d) + ' дн';
+}
+
+function render() {
+  const has = !!state.img;
+  $('hint').style.display = has ? 'none' : 'block';
+  stage.style.display = has ? 'block' : 'none';
+  if (has && img.getAttribute('src') !== state.img) img.src = state.img;
+  stage.classList.toggle('weed', mode === 'weed');
+  stage.querySelectorAll('.zone').forEach(e => e.remove());
+  const list = $('list'); list.innerHTML = '';
+  const sorted = [...state.zones].sort((a, b) => urgency(b) - urgency(a));
+  for (const z of state.zones) {
+    const u = urgency(z);
+    const el = document.createElement('div');
+    el.className = 'zone' + (z.id === selId ? ' sel' : '');
+    el.dataset.id = z.id;
+    Object.assign(el.style, {
+      left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%',
+      background: hexToRgba(z.color, 0.1 + 0.75 * u), borderColor: z.color
+    });
+    el.innerHTML = `<span>${esc(z.name || '')} ${fmtAge(z)}</span>`;
+    stage.appendChild(el);
+  }
+  for (const z of sorted) {
+    const r = document.createElement('div'); r.className = 'row';
+    r.innerHTML = `<div class="dot" style="background:${z.color};opacity:${0.25 + 0.75 * urgency(z)}"></div><b>${esc(z.name || 'Зона')}</b><span class="small">прошло ${fmtAge(z)} из ${z.days} · ${Math.round(urgency(z) * 100)}%</span>`;
+    r.onclick = () => { select(z.id); };
+    list.appendChild(r);
+  }
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function select(id) {
+  selId = id;
+  const z = state.zones.find(z => z.id === id);
+  if (z) {
+    panel.style.display = 'flex';
+    $('pName').value = z.name || ''; $('pColor').value = z.color; $('pDays').value = z.days;
+  } else panel.style.display = 'none';
+  render();
+}
+
+// --- image loading ---
+function loadImageFile(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const max = 1600, k = Math.min(1, max / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      if (state.zones.length && !confirm('Заменить фото? Зоны останутся на тех же местах.')) return;
+      state.img = c.toDataURL('image/jpeg', 0.85);
+      save(); render();
+    };
+    im.src = rd.result;
+  };
+  rd.readAsDataURL(file);
+}
+$('file').onchange = e => { if (e.target.files[0]) loadImageFile(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('paste', e => {
+  for (const it of e.clipboardData.items) if (it.type.startsWith('image/')) { loadImageFile(it.getAsFile()); break; }
+});
+
+// --- modes ---
+function setMode(m) {
+  mode = m;
+  $('mDraw').classList.toggle('on', m === 'draw');
+  $('mWeed').classList.toggle('on', m === 'weed');
+  if (m === 'weed') { selId = null; panel.style.display = 'none'; }
+  render();
+}
+$('mDraw').onclick = () => setMode('draw');
+$('mWeed').onclick = () => setMode('weed');
+
+// --- drawing / tapping ---
+let start = null, drawing = false;
+function pos(e) {
+  const r = stage.getBoundingClientRect();
+  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+}
+stage.addEventListener('pointerdown', e => {
+  const zEl = e.target.closest('.zone');
+  if (mode === 'weed') {
+    if (zEl) {
+      const z = state.zones.find(z => z.id === zEl.dataset.id);
+      if (z) { z.t = Date.now(); save(); render(); }
+    }
+    return;
+  }
+  if (zEl) { select(zEl.dataset.id); return; }
+  stage.setPointerCapture(e.pointerId);
+  start = pos(e); drawing = true;
+  draft.style.display = 'block';
+  updateDraft(start);
+});
+stage.addEventListener('pointermove', e => { if (drawing) updateDraft(pos(e)); });
+function rectOf(p) {
+  return { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+}
+function updateDraft(p) {
+  const r = rectOf(p);
+  Object.assign(draft.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
+}
+stage.addEventListener('pointerup', e => {
+  if (!drawing) return;
+  drawing = false; draft.style.display = 'none';
+  const r = rectOf(pos(e));
+  if (r.w < 0.02 || r.h < 0.02) { select(null); return; }
+  const z = { id: 'z' + Date.now(), ...r, color: $('newColor').value, days: Math.max(1, +$('newDays').value || 14), t: Date.now(), name: 'Зона ' + (state.zones.length + 1) };
+  state.zones.push(z); save(); select(z.id);
+});
+stage.addEventListener('pointercancel', () => { drawing = false; draft.style.display = 'none'; });
+
+// --- panel ---
+const cur = () => state.zones.find(z => z.id === selId);
+$('pName').oninput = e => { const z = cur(); if (z) { z.name = e.target.value; save(); render(); } };
+$('pColor').oninput = e => { const z = cur(); if (z) { z.color = e.target.value; save(); render(); } };
+$('pDays').oninput = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); save(); render(); } };
+$('pReset').onclick = () => { const z = cur(); if (z) { z.t = Date.now(); save(); render(); } };
+$('pDel').onclick = () => { if (cur() && confirm('Удалить зону?')) { state.zones = state.zones.filter(z => z.id !== selId); selId = null; panel.style.display = 'none'; save(); render(); } };
+$('pClose').onclick = () => select(null);
+
+$('resetAll').onclick = () => {
+  if (!state.zones.length || !confirm('Сбросить таймеры всех зон?')) return;
+  const n = Date.now(); state.zones.forEach(z => z.t = n); save(); render();
+};
+
+// --- export / import ---
+$('exportBtn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: 'application/json' }));
+  a.download = 'ogorod.json'; a.click();
+};
+$('importFile').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { try { state = JSON.parse(rd.result); save(); selId = null; panel.style.display = 'none'; render(); } catch (err) { alert('Не тот файл'); } };
+  rd.readAsText(f); e.target.value = '';
+};
+
+load(); render();
+setInterval(render, 60000);
+</script>
+</body>
+</html>
