@@ -75,8 +75,10 @@
   #top .row:first-child button,#top .row:first-child .btn {padding:8px 6px;font-size:14px}
   .sheet {border-radius:20px 20px 0 0;max-height:45dvh;overflow:auto;padding:14px;gap:10px}
   #panel button.on,#groupPanel button.on {background:var(--accent)}
-  #pColor,#groupColor {width:40px;height:36px;border:3px solid var(--line)}
+  #newColor,#pColor,#groupColor {width:40px;height:36px;border:3px solid var(--line)}
   #palette {max-height:75dvh;overflow:auto}
+  .day-flag {position:absolute;z-index:8;pointer-events:none;line-height:1;font-size:24px;transform-origin:bottom left;transform:translate(-3%, -100%) scale(var(--inv));filter:drop-shadow(0 1px 2px #19291d)}
+  @media(max-width:380px){#top .row:first-child{flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -87,6 +89,7 @@
     <button id="mDraw" class="on">Разметка</button>
     <button id="mWeed">Полоть</button>
     <button id="mGroup">Группа</button>
+    <button id="mPlan" title="План на день">⚑ План</button>
     <button id="bList" aria-label="Список зон">☷</button>
     <button id="bMenu">⋮</button>
   </div>
@@ -100,7 +103,7 @@
   <div id="menu">
     <div class="line">
       <span>Новые зоны:</span>
-      <input id="newColor" type="color" value="#2e9e3e">
+      <button id="newColor" aria-label="Цвет новых зон"></button>
       <label class="small">срок, дн <input id="newDays" type="number" min="1" value="14"></label>
     </div>
     <a href="https://github.com/Graund-R/Zoning/tree/main/downloads">Версии APK и обновления ↗</a>
@@ -119,7 +122,7 @@
 </div>
 
 <div id="view">
-  <div id="stage"><img id="img" alt=""><div id="draft"></div></div>
+  <div id="stage"><img id="img" alt=""><div id="draft"></div><div id="flags"></div></div>
   <div id="hint"><strong>Карта посадок</strong><span>Добавь фото огорода и обведи грядки.</span><label for="file">Выбрать фото</label></div>
   <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
   <div id="toast"></div>
@@ -128,7 +131,7 @@
 <div id="panel" class="sheet">
   <div class="line">
     <input id="pName" type="text" placeholder="Название">
-    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button>
+    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button><button id="resetShape" hidden>Вернуть прямоугольник</button>
     <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
   </div>
   <div class="line">
@@ -160,7 +163,7 @@ const KEY = 'weedZones.v1', DAY = 86400000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 
-let state = { img:null, W:0, H:0, zones:[], offset:0, seq:0 };
+let state = { img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", offset:0, seq:0 };
 let mode = 'draw', selId = null;
 let shape = false;
 const group = new Set();
@@ -322,7 +325,38 @@ function syncTime() {
   b.textContent = dd ? `сдвиг ${dd > 0 ? '+' : ''}${dd} дн` : 'реальное время';
   b.className = dd ? 'warn' : 'small';
 }
+function dailyFlags() {
+  const date = iso(gnow());
+  return state.flags.filter(flag => flag.date === date);
+}
+function renderFlags() {
+  const layer = $('flags');
+  layer.replaceChildren();
+  for (const flag of dailyFlags()) {
+    const marker = document.createElement('span');
+    marker.className = 'day-flag';
+    marker.textContent = '🚩';
+    marker.style.left = flag.x * 100 + '%';
+    marker.style.top = flag.y * 100 + '%';
+    layer.appendChild(marker);
+    marker.flag = flag;
+  }
+}
+function toggleFlag(e, p) {
+  const hit = [...$('flags').children].reverse().find(marker => {
+    const r = marker.getBoundingClientRect();
+    return e.clientX >= r.left-4 && e.clientX <= r.right+4 && e.clientY >= r.top-4 && e.clientY <= r.bottom+4;
+  });
+  if (hit) state.flags = state.flags.filter(flag => flag !== hit.flag);
+  else {
+    if (p.x<0 || p.y<0 || p.x>state.W || p.y>state.H) return;
+    state.flags.push({date:iso(gnow()), x:p.x/state.W, y:p.y/state.H});
+  }
+  save(); renderFlags();
+}
 function renderAll() {
+  $('newColor').style.background = state.newColor;
+  renderFlags();
   $('hint').style.display = state.img ? 'none' : 'flex';
   stage.style.display = state.img ? 'block' : 'none';
   renderZones(); renderList(); syncTime();
@@ -338,7 +372,7 @@ function fillPanel(z) {
 function select(id) {
   hidePalette();
   if(selId!==id) shape=false;
-  $('shape').classList.toggle('on',shape);
+  $('shape').classList.toggle('on',shape); $('resetShape').hidden=!shape;
   selId = id;
   const z = cur();
   if (z && mode === 'draw') { fillPanel(z); panel.classList.add('open'); listPanel.classList.remove('open'); }
@@ -347,8 +381,17 @@ function select(id) {
 }
 function touchZone() { const z = cur(); if (!z) return; save(); renderZones(); renderList(); $('pInfo').textContent = longAge(z); }
 $('pName').oninput = e => { const z = cur(); if (z) { z.name = e.target.value; touchZone(); } };
-$('shape').onclick=()=>{shape=!shape; $('shape').classList.toggle('on',shape);renderZones();};
-function paletteAtButton(e){const r=e.currentTarget.getBoundingClientRect();showPalette(r.left+r.width/2,r.top);}
+$('shape').onclick=()=>{shape=!shape; $('resetShape').hidden=!shape; $('shape').classList.toggle('on',shape);renderZones();};
+$('resetShape').onclick = () => {
+  const z = cur();
+  if (!z) return;
+  const previous = z.points;
+  z.points = rectangle();
+  touchZone();
+  toast('Контур восстановлен', () => {z.points = previous; save(); renderZones();});
+};
+$('newColor').onclick=paletteAtButton;
+function paletteAtButton(e){const r=e.currentTarget.getBoundingClientRect();showPalette(r.left+r.width/2,r.top,e.currentTarget.id);}
 $('pColor').onclick=paletteAtButton;
 $('pDays').oninput = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); touchZone(); } };
 $('pDone').onchange = e => {
@@ -381,7 +424,8 @@ function markDone(z) {
 
 /* ---------- modes / header ---------- */
 function setMode(m) {
-  mode = m; shape=false; group.clear(); select(null); listPanel.classList.remove('open');
+  closeMenu(); mode = m; shape=false; group.clear(); select(null); listPanel.classList.remove('open');
+  $('mPlan').classList.toggle('on',m==='plan');
   $('mGroup').classList.toggle('on',m==='group'); syncGroup();
   $('mDraw').classList.toggle('on', m === 'draw');
   $('mWeed').classList.toggle('on', m === 'weed');
@@ -396,6 +440,7 @@ function syncGroup(){
 }
 function toggleGroup(z){if(group.has(z.id)) group.delete(z.id);else group.add(z.id);syncGroup();renderZones();}
 function applyGroup(change){for(const z of state.zones) if(group.has(z.id))change(z);save();renderZones();renderList();}
+$('mPlan').onclick=()=>{setMode('plan');toast('Коснись карты, чтобы поставить флажок. Коснись флажка, чтобы убрать.');};
 $('mGroup').onclick=()=>setMode('group');
 $('groupAll').onclick=()=>{state.zones.forEach(z=>group.add(z.id));syncGroup();renderZones();};
 $('groupClear').onclick=()=>{group.clear();syncGroup();renderZones();};
@@ -480,8 +525,10 @@ $('importFile').onchange = e => {
       const s = JSON.parse(rd.result);
       if(!Array.isArray(s.zones) || s.img && !/^data:image\/(png|jpeg|webp);base64,/i.test(s.img))throw Error();
       if(s.zones.some(z=>!z || !/^#[0-9a-f]{6}$/i.test(z.color) || z.points && (!Array.isArray(z.points)||z.points.length<3||!z.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))))throw Error();
+      if (s.flags !== undefined && (!Array.isArray(s.flags) || s.flags.some(f=>!f || typeof f.date!=='string' || ![f.x,f.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)))) throw Error();
+      if (!/^#[0-9a-f]{6}$/i.test(s.newColor)) delete s.newColor;
       setMode('draw');
-      state = Object.assign({ img:null, W:0, H:0, zones:[], offset:0, seq:0 }, s);
+      state = Object.assign({ img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", offset:0, seq:0 }, s);
       selId = null; panel.classList.remove('open'); closeMenu(); save();
       if (state.img) setImage(state.img); else { migrate(); renderAll(); }
     } catch (err) { alert('Не тот файл'); }
@@ -498,15 +545,20 @@ $('importFile').onchange = e => {
 });
 const custom = document.createElement('input'); custom.type = 'color'; custom.value = '#2e9e3e';
 custom.onchange = () => pickColor(custom.value); palette.appendChild(custom);
-function showPalette(x, y) {
-  custom.value=cur()?.color || '#43875c';
+let paletteTarget;
+function showPalette(x, y, target='pColor') {
+  paletteTarget = target;
+  custom.value = target==='pColor' && cur() ? cur().color : state.newColor;
   palette.style.display = 'flex';
   palette.style.left = clamp(x - 129, 6, innerWidth - 264) + 'px';
   palette.style.top = clamp(y > innerHeight/2 ? y-palette.offsetHeight-8 : y+32,4,innerHeight-palette.offsetHeight-4) + 'px';
 }
 function hidePalette() { palette.style.display = 'none'; }
 function pickColor(c) {
-  if(mode==='group'){applyGroup(z=>z.color=c);hidePalette();return;}
+  state.newColor=c;
+  $('newColor').style.background=c;
+  if(paletteTarget==='newColor'){save();hidePalette();return;}
+  if(paletteTarget==='groupColor'){applyGroup(z=>z.color=c);hidePalette();return;}
   const z = cur(); if (z) { z.color = c; save(); fillPanel(z); renderZones(); renderList(); }
   hidePalette(); if (z) panel.classList.add('open');
 }
@@ -620,6 +672,7 @@ function onDown(e) {
   const p = toStage(e.clientX, e.clientY);
   g = { id:e.pointerId, sx:e.clientX, sy:e.clientY, p0:p, t0:{ x:T.x, y:T.y } };
   if (e.pointerType === 'mouse' && (e.button === 1 || e.shiftKey)) { g.type = 'pan'; return; }
+  if (mode === 'plan') {g.type='flagtap';return;}
   if (mode !== 'draw') { g.type = mode==='weed'?'weedtap':'grouptap'; g.z = zoneAt(p); return; }
   if(shape && cur()){
     const z=cur(),h=vertexAt(z,p);
@@ -660,7 +713,7 @@ function onMove(e) {
     case 'draw': updateDraft(p); break;
     case 'vertex':
       g.z.points[g.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));break;
-    case 'shapeTap':case 'grouptap':case 'weedtap':
+    case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
     case 'pan':
@@ -699,7 +752,7 @@ function finishDraw(p) {
   if (w < min || h < min) { select(null); return; }
   const z = {
     points:rectangle(), id:'z' + Date.now(), cx:x0 + w / 2, cy:y0 + h / 2, w, h, rot:0,
-    color:$('newColor').value, days:Math.max(1, +$('newDays').value || 14),
+    color:state.newColor, days:Math.max(1, +$('newDays').value || 14),
     done:null, created:gnow(), name:'Зона ' + (++state.seq)
   };
   state.zones.push(z); save(); select(z.id); renderList();
@@ -731,6 +784,7 @@ function onUp(e) {
     case 'draw': finishDraw(p); break;
     case 'vertex':refit(g.z);save();renderZones();break;
     case 'shapeTap':{const z=zoneAt(p);select(z?.id || null);break;}
+    case 'flagtap':toggleFlag(e,p);break;
     case 'grouptap':if(g.z)toggleGroup(g.z);break;
     case 'weedtap': if (g.z) markDone(g.z); break;
     case 'move': case 'rotate': case 'resize': endAction(); break;
