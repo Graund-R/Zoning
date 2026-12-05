@@ -37,10 +37,12 @@
   #toast button { padding:4px 10px; }
 
   .z { position:absolute; pointer-events:none; }
-  .z .f { position:absolute; inset:0; border-style:solid; border-width:calc(2px * var(--inv)); border-radius:calc(3px * var(--inv)); overflow:hidden; }
-  .z .f span { position:absolute; left:0; top:0; font-size:calc(12px * var(--inv)); font-weight:600; color:#fff; background:rgba(0,0,0,.55); padding:calc(1px * var(--inv)) calc(5px * var(--inv)); border-radius:0 0 calc(4px * var(--inv)) 0; white-space:nowrap; }
-  .z.sel .f { outline:calc(2px * var(--inv)) dashed #fff; outline-offset:calc(-5px * var(--inv)); }
-  .z.act .f { outline:calc(3px * var(--inv)) solid #ffeb3b; outline-offset:calc(-5px * var(--inv)); }
+  .z svg {width:100%;height:100%;overflow:visible}
+  .z polygon {stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+  .z.sel:not(.editing-shape) {outline:calc(1px * var(--inv)) dashed #ffffffaa}
+  .z.sel polygon,.z.grouped polygon {stroke:#fff;stroke-dasharray:5 3;stroke-width:3}
+  .vertex {position:absolute;background:white;border:calc(2px * var(--inv)) solid #194c3e;border-radius:50%;width:calc(16px * var(--inv));height:calc(16px * var(--inv));transform:translate(-50%,-50%)}
+  .vertex.mid {width:calc(11px * var(--inv));height:calc(11px * var(--inv));background:#91edb2}
   .z .h { display:none; position:absolute; width:calc(30px * var(--inv)); height:calc(30px * var(--inv)); margin:calc(-15px * var(--inv)) 0 0 calc(-15px * var(--inv)); border-radius:50%; background:#fff; color:#000; font-style:normal; font-size:calc(16px * var(--inv)); line-height:1; align-items:center; justify-content:center; box-shadow:0 0 0 calc(2px * var(--inv)) rgba(0,0,0,.55); transform:rotate(calc(-1 * var(--r))); }
   .z.sel .h { display:flex; }
   .h.tl { left:0; top:0; } .h.tr { left:100%; top:0; } .h.bl { left:0; top:100%; } .h.br { left:100%; top:100%; }
@@ -61,6 +63,20 @@
 
   #palette { display:none; position:fixed; z-index:40; width:258px; flex-wrap:wrap; gap:6px; padding:8px; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
   .sw { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); padding:0; }
+  :root {--bg:#faf9f3;--fg:#203b31;--card:#eef1e8;--line:#cbd6cb;--accent:#286448;--muted:#57695f}
+  @media(prefers-color-scheme:dark){:root{--bg:#18251f;--fg:#f3f1e7;--card:#29382e;--line:#46594c;--accent:#397b59;--muted:#bccabb}}
+  #top {padding:9px 10px;gap:8px}
+  #view {background-color:#24372d;background-image:radial-gradient(#42594a 1px,transparent 1px);background-size:16px 16px}
+  #hint {color:#e1eadd;flex-direction:column;gap:8px}
+  #hint strong {font:600 28px Georgia,serif}
+  #hint label {pointer-events:auto;cursor:pointer;background:#e1efd9;color:#244332;border-radius:24px;padding:10px 20px}
+  button,.btn,input {border-radius:12px}
+  #top .row:first-child {flex-wrap:nowrap;gap:4px}
+  #top .row:first-child button,#top .row:first-child .btn {padding:8px 6px;font-size:14px}
+  .sheet {border-radius:20px 20px 0 0;max-height:45dvh;overflow:auto;padding:14px;gap:10px}
+  #panel button.on,#groupPanel button.on {background:var(--accent)}
+  #pColor,#groupColor {width:40px;height:36px;border:3px solid var(--line)}
+  #palette {max-height:75dvh;overflow:auto}
 </style>
 </head>
 <body>
@@ -68,9 +84,10 @@
 <div id="top">
   <div class="row">
     <label class="btn" title="Фото">📷<input id="file" type="file" accept="image/*" hidden></label>
-    <button id="mDraw" class="on">✏️ Разметка</button>
-    <button id="mWeed">👆 Полоть</button>
-    <button id="bList">📋</button>
+    <button id="mDraw" class="on">Разметка</button>
+    <button id="mWeed">Полоть</button>
+    <button id="mGroup">Группа</button>
+    <button id="bList" aria-label="Список зон">☷</button>
     <button id="bMenu">⋮</button>
   </div>
   <div class="row">
@@ -86,6 +103,7 @@
       <input id="newColor" type="color" value="#2e9e3e">
       <label class="small">срок, дн <input id="newDays" type="number" min="1" value="14"></label>
     </div>
+    <a href="https://github.com/Graund-R/Zoning/tree/main/downloads">Версии APK и обновления ↗</a>
     <button id="resetAll">⟲ Сбросить все (макс. приоритет)</button>
     <div class="line">
       <button id="exportBtn">⬇ Сохранить в файл</button>
@@ -93,7 +111,7 @@
     </div>
     <div class="small">
       <b>Двумя пальцами</b> — масштаб и перемещение.<br>
-      <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Зажми угол зоны на 0,3 с и води пальцем: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер.<br>
+      <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Потяни значок выбранной зоны: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер. В режиме «Контур» перетаскивай белые вершины. Зелёная точка добавляет вершину на стороне.<br>
       <b>Полоть:</b> коснись зоны — «обработана», она становится прозрачной и со временем темнеет. Один палец двигает карту.<br>
       <b>Дата вверху</b> — общее время приложения. По умолчанию это реальное время (идёт и когда приложение закрыто). Её можно мотать вперёд, чтобы увидеть будущее, или назад, чтобы отметить прошлое.
     </div>
@@ -102,7 +120,7 @@
 
 <div id="view">
   <div id="stage"><img id="img" alt=""><div id="draft"></div></div>
-  <div id="hint">Нажми «📷», выбери фото огорода,<br>потом размечай зоны в режиме «Разметка».</div>
+  <div id="hint"><strong>Карта посадок</strong><span>Добавь фото огорода и обведи грядки.</span><label for="file">Выбрать фото</label></div>
   <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
   <div id="toast"></div>
 </div>
@@ -110,7 +128,7 @@
 <div id="panel" class="sheet">
   <div class="line">
     <input id="pName" type="text" placeholder="Название">
-    <input id="pColor" type="color">
+    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button>
     <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
   </div>
   <div class="line">
@@ -125,6 +143,12 @@
   </div>
 </div>
 
+<div id="groupPanel" class="sheet">
+  <strong id="groupCount"></strong>
+  <div class="line"><button id="groupAll">Выбрать все</button><button id="groupClear">Снять выбор</button></div>
+  <div class="line"><button id="groupColor" aria-label="Общий цвет">🎨</button><label>Срок, дн <input id="groupDays" type="number" min="1" placeholder="—"></label><button id="applyDays">Задать срок</button></div>
+  <div class="line"><button id="groupNow">Обработаны сейчас</button><button id="groupUrgent">Срочно</button></div>
+</div>
 <div id="listPanel" class="sheet"></div>
 <div id="palette"></div>
 
@@ -138,6 +162,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '
 
 let state = { img:null, W:0, H:0, zones:[], offset:0, seq:0 };
 let mode = 'draw', selId = null;
+let shape = false;
+const group = new Set();
+const rectangle = () => [[0,0],[1,0],[1,1],[0,1]];
 const T = { x:0, y:0, s:1 };
 let fitS = 1;
 const els = new Map();
@@ -149,12 +176,6 @@ function iso(ms) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 const urgency = z => z.done == null ? 1 : clamp((gnow() - z.done) / (z.days * DAY), 0, 1);
-function shortAge(z) {
-  if (z.done == null) return '❗';
-  const d = (gnow() - z.done) / DAY;
-  if (d < 0) return '—';
-  return d < 1 ? Math.floor(d * 24) + 'ч' : Math.floor(d) + 'д';
-}
 function longAge(z) {
   if (z.done == null) return 'не обработана — макс. приоритет';
   const d = (gnow() - z.done) / DAY;
@@ -185,7 +206,10 @@ function migrate() {
     if (z.t !== undefined) { z.done = z.t; z.created = z.t; delete z.t; }
     if (z.done === undefined) z.done = null;
     if (!z.created) z.created = gnow();
-    z.rot = z.rot || 0;
+    z.rot = Number(z.rot) || 0;
+    z.days = Math.max(1, Number(z.days) || 14);
+    if (!Array.isArray(z.points)) z.points = rectangle();
+    if (!/^#[a-f0-9]{6}$/i.test(z.color)) z.color='#43875c';
   }
   state.seq = Math.max(state.seq || 0, state.zones.length);
 }
@@ -234,7 +258,7 @@ $('zFit').onclick = fit;
 /* ---------- rendering ---------- */
 function makeZoneEl() {
   const el = document.createElement('div'); el.className = 'z';
-  el.innerHTML = '<div class="f"><span></span></div><i class="h tl">✥</i><i class="h tr">⟳</i><i class="h bl">🎨</i><i class="h br">⤡</i>';
+  el.innerHTML = '<svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon/></svg><div class="vertices"></div><i class="h tl">✥</i><i class="h tr">⟳</i><i class="h bl">🎨</i><i class="h br">⤡</i>';
   return el;
 }
 function updateZoneEl(z, el) {
@@ -242,11 +266,23 @@ function updateZoneEl(z, el) {
   s.left = z.cx + 'px'; s.top = z.cy + 'px'; s.width = z.w + 'px'; s.height = z.h + 'px';
   s.transform = `translate(-50%,-50%) rotate(${z.rot}deg)`;
   s.setProperty('--r', z.rot + 'deg');
-  const f = el.firstChild;
-  f.style.background = hexToRgba(z.color, 0.08 + 0.77 * u);
-  f.style.borderColor = z.color;
-  f.firstChild.textContent = shortAge(z);
-  el.classList.toggle('sel', z.id === selId && mode === 'draw');
+  const poly = el.querySelector('polygon');
+  poly.setAttribute('points', z.points.map(p=>p.join(',')).join(' '));
+  poly.setAttribute('fill',hexToRgba(z.color,0.08+0.77*u));
+  poly.setAttribute('stroke',z.color);
+  const editing = z.id === selId && mode === 'draw';
+  el.classList.toggle('sel',editing);
+  el.classList.toggle('editing-shape',editing && shape);
+  el.classList.toggle('grouped',mode==='group' && group.has(z.id));
+  for(const handle of el.querySelectorAll('.h')) handle.style.display = editing && !shape ? 'flex' : 'none';
+  const vertices = el.querySelector('.vertices');
+  vertices.replaceChildren();
+  if(editing && shape) for(const handle of shapeHandles(z)){
+    const dot=document.createElement('i');
+    dot.className='vertex'+(handle.mid?' mid':'');
+    dot.style.left=handle.x*100+'%'; dot.style.top=handle.y*100+'%';
+    vertices.appendChild(dot);
+  }
 }
 function renderZones() {
   const ids = new Set(state.zones.map(z => z.id));
@@ -273,7 +309,7 @@ function renderList() {
     r.innerHTML = `<div class="dot" style="border-color:${z.color};background:${hexToRgba(z.color, 0.15 + 0.8 * u)}"></div>
       <div class="rn"><b>${esc(z.name || 'Зона')}</b><div class="bar"><i style="width:${Math.round(u * 100)}%;background:${z.color}"></i></div><span class="small">${longAge(z)}</span></div>
       <button class="ok">✓</button>`;
-    r.onclick = () => { listPanel.classList.remove('open'); focusZone(z); if (mode === 'draw') select(z.id); };
+    r.onclick = () => { listPanel.classList.remove('open'); focusZone(z); if(mode==='group')toggleGroup(z); if (mode === 'draw') select(z.id); };
     r.querySelector('.ok').onclick = e => { e.stopPropagation(); markDone(z); };
     listPanel.appendChild(r);
   }
@@ -295,11 +331,14 @@ function renderAll() {
 /* ---------- selection & panel ---------- */
 const cur = () => state.zones.find(z => z.id === selId);
 function fillPanel(z) {
-  $('pName').value = z.name || ''; $('pColor').value = z.color; $('pDays').value = z.days;
+  $('pName').value = z.name || ''; $('pColor').style.background = z.color; $('pDays').value = z.days;
   $('pDone').value = z.done == null ? '' : iso(z.done);
   $('pInfo').textContent = longAge(z);
 }
 function select(id) {
+  hidePalette();
+  if(selId!==id) shape=false;
+  $('shape').classList.toggle('on',shape);
   selId = id;
   const z = cur();
   if (z && mode === 'draw') { fillPanel(z); panel.classList.add('open'); listPanel.classList.remove('open'); }
@@ -308,7 +347,9 @@ function select(id) {
 }
 function touchZone() { const z = cur(); if (!z) return; save(); renderZones(); renderList(); $('pInfo').textContent = longAge(z); }
 $('pName').oninput = e => { const z = cur(); if (z) { z.name = e.target.value; touchZone(); } };
-$('pColor').oninput = e => { const z = cur(); if (z) { z.color = e.target.value; touchZone(); } };
+$('shape').onclick=()=>{shape=!shape; $('shape').classList.toggle('on',shape);renderZones();};
+function paletteAtButton(e){const r=e.currentTarget.getBoundingClientRect();showPalette(r.left+r.width/2,r.top);}
+$('pColor').onclick=paletteAtButton;
 $('pDays').oninput = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); touchZone(); } };
 $('pDone').onchange = e => {
   const z = cur(); if (!z) return;
@@ -340,16 +381,31 @@ function markDone(z) {
 
 /* ---------- modes / header ---------- */
 function setMode(m) {
-  mode = m;
+  mode = m; shape=false; group.clear(); select(null); listPanel.classList.remove('open');
+  $('mGroup').classList.toggle('on',m==='group'); syncGroup();
   $('mDraw').classList.toggle('on', m === 'draw');
   $('mWeed').classList.toggle('on', m === 'weed');
   hidePalette();
   if (m === 'weed') { selId = null; panel.classList.remove('open'); }
   renderZones();
 }
+function syncGroup(){
+  $('groupPanel').classList.toggle('open',mode==='group' && !listPanel.classList.contains('open'));
+  $('groupCount').textContent=group.size ? 'Выбрано зон: '+group.size : 'Коснись зон на карте';
+  for(const id of ['groupColor','groupNow','groupUrgent','applyDays','groupDays','groupClear']) $(id).disabled=!group.size;
+}
+function toggleGroup(z){if(group.has(z.id)) group.delete(z.id);else group.add(z.id);syncGroup();renderZones();}
+function applyGroup(change){for(const z of state.zones) if(group.has(z.id))change(z);save();renderZones();renderList();}
+$('mGroup').onclick=()=>setMode('group');
+$('groupAll').onclick=()=>{state.zones.forEach(z=>group.add(z.id));syncGroup();renderZones();};
+$('groupClear').onclick=()=>{group.clear();syncGroup();renderZones();};
+$('groupColor').onclick=paletteAtButton;
+$('applyDays').onclick=()=>{const d=$('groupDays').valueAsNumber;if(Number.isInteger(d)&&d>0){applyGroup(z=>z.days=d);toast('Срок обновлён');}};
+$('groupNow').onclick=()=>{const t=gnow();applyGroup(z=>z.done=t);toast('Обработка отмечена');};
+$('groupUrgent').onclick=()=>{applyGroup(z=>z.done=null);toast('Зоны отмечены как срочные');};
 $('mDraw').onclick = () => setMode('draw');
 $('mWeed').onclick = () => setMode('weed');
-$('bList').onclick = () => { menu.classList.remove('open'); panel.classList.remove('open'); listPanel.classList.toggle('open'); };
+$('bList').onclick = () => { menu.classList.remove('open'); panel.classList.remove('open'); listPanel.classList.toggle('open'); syncGroup(); };
 $('bMenu').onclick = () => menu.classList.toggle('open');
 const closeMenu = () => menu.classList.remove('open');
 
@@ -398,7 +454,7 @@ function loadImageFile(file) {
         const f = c.width / state.W;
         state.zones.forEach(z => { z.cx *= f; z.cy *= f; z.w *= f; z.h *= f; });
       }
-      state.img = src; save(); setImage(src);
+      state.img = src; setImage(src,save);
     };
     im.src = rd.result;
   };
@@ -411,6 +467,7 @@ document.addEventListener('paste', e => {
 
 /* ---------- export / import ---------- */
 $('exportBtn').onclick = () => {
+  if(location.hostname==='zoning.local'){prompt('zoning-export',JSON.stringify(state));return;}
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type:'application/json' }));
   a.download = 'ogorod.json'; a.click();
@@ -421,9 +478,12 @@ $('importFile').onchange = e => {
   rd.onload = () => {
     try {
       const s = JSON.parse(rd.result);
+      if(!Array.isArray(s.zones) || s.img && !/^data:image\/(png|jpeg|webp);base64,/i.test(s.img))throw Error();
+      if(s.zones.some(z=>!z || !/^#[0-9a-f]{6}$/i.test(z.color) || z.points && (!Array.isArray(z.points)||z.points.length<3||!z.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))))throw Error();
+      setMode('draw');
       state = Object.assign({ img:null, W:0, H:0, zones:[], offset:0, seq:0 }, s);
       selId = null; panel.classList.remove('open'); closeMenu(); save();
-      if (state.img) setImage(state.img); else renderAll();
+      if (state.img) setImage(state.img); else { migrate(); renderAll(); }
     } catch (err) { alert('Не тот файл'); }
   };
   rd.readAsText(f); e.target.value = '';
@@ -439,12 +499,14 @@ $('importFile').onchange = e => {
 const custom = document.createElement('input'); custom.type = 'color'; custom.value = '#2e9e3e';
 custom.onchange = () => pickColor(custom.value); palette.appendChild(custom);
 function showPalette(x, y) {
+  custom.value=cur()?.color || '#43875c';
   palette.style.display = 'flex';
   palette.style.left = clamp(x - 129, 6, innerWidth - 264) + 'px';
-  palette.style.top = (y > 260 ? y - 230 : y + 40) + 'px';
+  palette.style.top = clamp(y > innerHeight/2 ? y-palette.offsetHeight-8 : y+32,4,innerHeight-palette.offsetHeight-4) + 'px';
 }
 function hidePalette() { palette.style.display = 'none'; }
 function pickColor(c) {
+  if(mode==='group'){applyGroup(z=>z.color=c);hidePalette();return;}
   const z = cur(); if (z) { z.color = c; save(); fillPanel(z); renderZones(); renderList(); }
   hidePalette(); if (z) panel.classList.add('open');
 }
@@ -455,19 +517,22 @@ function zoneAt(p) {
     const z = state.zones[i], th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
     const dx = p.x - z.cx, dy = p.y - z.cy;
     const lx = dx * co + dy * si, ly = -dx * si + dy * co;
-    if (Math.abs(lx) <= z.w / 2 && Math.abs(ly) <= z.h / 2) return z;
+    const x=lx/z.w+0.5,y=ly/z.h+0.5;
+    let inside=false;
+    for(let i=0,j=z.points.length-1;i<z.points.length;j=i++){
+      const [ax,ay]=z.points[i],[bx,by]=z.points[j];
+      if((ay>y)!==(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
+    }
+    if(inside)return z;
   }
   return null;
 }
 const CORNERS = [['tl', -1, -1], ['tr', 1, -1], ['bl', -1, 1], ['br', 1, 1]];
 function cornerAt(cx, cy) {
   const r = view.getBoundingClientRect();
-  const order = [...state.zones].reverse();
-  const si0 = order.findIndex(z => z.id === selId);
-  if (si0 > 0) order.unshift(order.splice(si0, 1)[0]);
-  for (const z of order) {
+  for(const z of cur()?[cur()]:[]){
     const th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
-    const hit = z.id === selId ? 26 : clamp(Math.min(z.w, z.h) * T.s * 0.4, 14, 26);
+    const hit = Math.min(23, Math.min(z.w,z.h)*T.s/2);
     for (const [k, sx, sy] of CORNERS) {
       const lx = sx * z.w / 2, ly = sy * z.h / 2;
       const X = r.left + T.x + (z.cx + lx * co - ly * si) * T.s;
@@ -478,6 +543,35 @@ function cornerAt(cx, cy) {
   return null;
 }
 
+function shapeHandles(z){
+  const handles=z.points.map(([x,y],index)=>({x,y,index,mid:false}));
+  return handles.concat(handles.map((v,i)=>{
+    const next=handles[(i+1)%handles.length];
+    return {x:(v.x+next.x)/2,y:(v.y+next.y)/2,index:i+1,mid:true};
+  }));
+}
+function localPoint(z,p){
+  const a=z.rot*Math.PI/180,dx=p.x-z.cx,dy=p.y-z.cy;
+  return [(dx*Math.cos(a)+dy*Math.sin(a))/z.w+.5,(-dx*Math.sin(a)+dy*Math.cos(a))/z.h+.5];
+}
+function vertexAt(z,p){
+  const [x,y]=localPoint(z,p);
+  let best=null, distance=17;
+  for(const h of shapeHandles(z)){
+    const d=Math.hypot((h.x-x)*z.w,(h.y-y)*z.h)*T.s;
+    if(d<distance){best=h;distance=d;}
+  }
+  return best;
+}
+// Refit the local frame while preserving every world-space vertex.
+function refit(z){
+  const xs=z.points.map(p=>p[0]),ys=z.points.map(p=>p[1]);
+  const left=Math.min(...xs),top=Math.min(...ys),w=Math.max(...xs)-left,h=Math.max(...ys)-top;
+  if(w<.00001 || h<.00001)return;
+  const dx=(left+w/2-.5)*z.w,dy=(top+h/2-.5)*z.h,a=z.rot*Math.PI/180;
+  z.cx+=dx*Math.cos(a)-dy*Math.sin(a);z.cy+=dx*Math.sin(a)+dy*Math.cos(a);
+  z.w*=w;z.h*=h;z.points=z.points.map(([x,y])=>[(x-left)/w,(y-top)/h]);
+}
 /* ---------- gestures ---------- */
 const pts = new Map();
 let g = null, pinch = null, consumed = false;
@@ -526,9 +620,14 @@ function onDown(e) {
   const p = toStage(e.clientX, e.clientY);
   g = { id:e.pointerId, sx:e.clientX, sy:e.clientY, p0:p, t0:{ x:T.x, y:T.y } };
   if (e.pointerType === 'mouse' && (e.button === 1 || e.shiftKey)) { g.type = 'pan'; return; }
-  if (mode === 'weed') { g.type = 'weedtap'; g.z = zoneAt(p); return; }
+  if (mode !== 'draw') { g.type = mode==='weed'?'weedtap':'grouptap'; g.z = zoneAt(p); return; }
+  if(shape && cur()){
+    const z=cur(),h=vertexAt(z,p);
+    if(h){g.type='vertex';g.z=z;g.index=h.index;if(h.mid)z.points.splice(h.index,0,[h.x,h.y]);updateZoneEl(z,els.get(z.id));return;}
+    g.type='shapeTap';return;
+  }
   g.type = 'press'; g.cn = cornerAt(e.clientX, e.clientY);
-  if (g.cn) g.timer = setTimeout(startAction, 350);
+  if (g.cn) startAction();
 }
 
 function startAction() {
@@ -559,7 +658,9 @@ function onMove(e) {
       }
       break;
     case 'draw': updateDraft(p); break;
-    case 'weedtap':
+    case 'vertex':
+      g.z.points[g.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));break;
+    case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
     case 'pan':
@@ -573,8 +674,6 @@ function onMove(e) {
     case 'rotate': {
       const z = g.z;
       let rot = g.r0 + (Math.atan2(p.y - z.cy, p.x - z.cx) - g.a0) * 180 / Math.PI;
-      const k = Math.round(rot / 15) * 15;
-      if (Math.abs(rot - k) < 3) rot = k;
       z.rot = rot; updateZoneEl(z, els.get(z.id)); break;
     }
     case 'resize': {
@@ -599,7 +698,7 @@ function finishDraw(p) {
   const min = 14 / T.s;
   if (w < min || h < min) { select(null); return; }
   const z = {
-    id:'z' + Date.now(), cx:x0 + w / 2, cy:y0 + h / 2, w, h, rot:0,
+    points:rectangle(), id:'z' + Date.now(), cx:x0 + w / 2, cy:y0 + h / 2, w, h, rot:0,
     color:$('newColor').value, days:Math.max(1, +$('newDays').value || 14),
     done:null, created:gnow(), name:'Зона ' + (++state.seq)
   };
@@ -615,6 +714,7 @@ function cancelGesture() {
   if (!g) return;
   clearTimeout(g.timer);
   if (g.type === 'draw') draft.style.display = 'none';
+  if(g.type==='vertex'){refit(g.z);save();renderZones();}
   if (g.type === 'move' || g.type === 'rotate' || g.type === 'resize') endAction();
   g = null;
 }
@@ -629,6 +729,9 @@ function onUp(e) {
   switch (g.type) {
     case 'press': { const z = zoneAt(g.p0); select(z ? z.id : null); break; }
     case 'draw': finishDraw(p); break;
+    case 'vertex':refit(g.z);save();renderZones();break;
+    case 'shapeTap':{const z=zoneAt(p);select(z?.id || null);break;}
+    case 'grouptap':if(g.z)toggleGroup(g.z);break;
     case 'weedtap': if (g.z) markDone(g.z); break;
     case 'move': case 'rotate': case 'resize': endAction(); break;
   }
