@@ -42,6 +42,7 @@
   .z.sel:not(.editing-shape) {outline:calc(1px * var(--inv)) dashed #ffffffaa}
   .z.sel path,.z.grouped path {stroke:#fff;stroke-dasharray:calc(5px * var(--inv)) calc(3px * var(--inv));stroke-width:calc(1.5px * var(--inv))}
   .vertex {position:absolute;background:white;border:calc(2px * var(--inv)) solid #194c3e;border-radius:50%;width:calc(16px * var(--inv));height:calc(16px * var(--inv));transform:translate(-50%,-50%)}
+  #historyList {display:grid;gap:4px;max-height:32vh;overflow:auto}
   .vertex.mid {width:calc(11px * var(--inv));height:calc(11px * var(--inv));background:#91edb2}
   .z .h { display:none; position:absolute; width:calc(30px * var(--inv)); height:calc(30px * var(--inv)); margin:calc(-15px * var(--inv)) 0 0 calc(-15px * var(--inv)); border-radius:50%; background:#fff; color:#000; font-style:normal; font-size:calc(16px * var(--inv)); line-height:1; align-items:center; justify-content:center; box-shadow:0 0 0 calc(2px * var(--inv)) rgba(0,0,0,.55); transform:rotate(calc(-1 * var(--r))); }
   .z.sel .h { display:flex; }
@@ -106,6 +107,7 @@
       <button id="newColor" aria-label="Цвет новых зон"></button>
       <label class="small">срок, дн <input id="newDays" type="number" min="1" value="14"></label>
     </div>
+    <details><summary>История действий</summary><div id="historyList"></div></details>
     <a href="https://github.com/Graund-R/Zoning/tree/main/downloads">Версии APK и обновления ↗</a>
     <button id="resetAll">⟲ Сбросить все (макс. приоритет)</button>
     <div class="line">
@@ -114,7 +116,7 @@
     </div>
     <div class="small">
       <b>Двумя пальцами</b> — масштаб и перемещение.<br>
-      <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Потяни значок выбранной зоны: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер. В режиме «Контур» перетаскивай белые вершины. Зелёная точка добавляет вершину на стороне.<br>
+      <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Потяни значок выбранной зоны: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер. В режиме «Контур» перетаскивай белые вершины. Чтобы добавить вершину, нажми «＋ Вершина» и коснись середины нужной стороны.<br>
       <b>Полоть:</b> коснись зоны — «обработана», она становится прозрачной и со временем темнеет. Один палец двигает карту.<br>
       <b>Дата вверху</b> — общее время приложения. По умолчанию это реальное время (идёт и когда приложение закрыто). Её можно мотать вперёд, чтобы увидеть будущее, или назад, чтобы отметить прошлое.
     </div>
@@ -124,14 +126,14 @@
 <div id="view">
   <div id="stage"><img id="img" alt=""><div id="draft"></div><div id="flags"></div></div>
   <div id="hint"><strong>Карта посадок</strong><span>Добавь фото огорода и обведи грядки.</span><label for="file">Выбрать фото</label></div>
-  <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
+  <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="undoBtn" title="Отменить действие" aria-label="Отменить действие">↶</button><button id="zFit">⤢</button></div>
   <div id="toast"></div>
 </div>
 
 <div id="panel" class="sheet">
   <div class="line">
     <input id="pName" type="text" placeholder="Название">
-    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button><button id="resetShape" hidden>Вернуть прямоугольник</button>
+    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button><button id="addVertex" hidden>＋ Вершина</button><button id="resetShape" hidden>Вернуть прямоугольник</button>
     <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
   </div>
   <div class="line">
@@ -164,9 +166,9 @@ const KEY = 'weedZones.v1', DAY = 86400000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 
-let state = { img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", offset:0, seq:0 };
+let state = { img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", newDays:14, offset:0, seq:0 };
 let mode = 'draw', selId = null;
-let shape = false;
+let shape = false, addingVertex = false;
 const group = new Set();
 const rectangle = () => [[0,0],[1,0],[1,1],[0,1]];
 const T = { x:0, y:0, s:1 };
@@ -192,12 +194,65 @@ function hexToRgba(hex, a) {
 }
 
 /* ---------- storage ---------- */
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
-  catch (e) { alert('Не удалось сохранить в браузере (мало места). Используй «Сохранить в файл».'); }
+let historySteps=[], lastSaved;
+function snapshot() {
+  return Object.fromEntries(Object.entries(state).map(([k,v])=>[k,k==='img'?v:JSON.stringify(v)]));
 }
+function syncHistory() {
+  $('undoBtn').disabled=!historySteps.length;
+  const list=$('historyList');
+  list.replaceChildren();
+  if (!historySteps.length) list.textContent='Пока нет действий';
+  historySteps.slice().reverse().forEach((step,i)=>{
+    const button=document.createElement('button');
+    button.textContent=(i+1)+'. '+step.label;
+    button.title='Отменить до этого действия включительно';
+    button.onclick=()=>undoSteps(i+1);
+    list.appendChild(button);
+  });
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify({...state,_undo:historySteps})); }
+  catch {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch { alert('Не удалось сохранить карту. Используй «Сохранить в файл».'); }
+  }
+  syncHistory();
+}
+function save(label='Изменение зоны') {
+  const next=snapshot(), before={};
+  for (const k of Object.keys(next)) if(next[k]!==lastSaved[k]) before[k]=lastSaved[k];
+  if (!Object.keys(before).length) return;
+  historySteps.push({label,before});
+  if(historySteps.length>10)historySteps.shift();
+  lastSaved=next;
+  persist();
+}
+function undoSteps(count=1) {
+  if (!historySteps.length) return;
+  cancelGesture();
+  const previousImage=state.img;
+  while(count-- && historySteps.length){
+    const {before}=historySteps.pop();
+    for(const [k,v] of Object.entries(before)) state[k]=k==='img'?v:JSON.parse(v);
+  }
+  lastSaved=snapshot(); persist();
+  setMode(mode); $('toast').style.display='none';
+  if(state.img && state.img!==previousImage)setImage(state.img);
+  else renderAll();
+}
+$('undoBtn').onclick=()=>undoSteps();
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z' && !e.target.closest('input,textarea')){
+    e.preventDefault(); undoSteps();
+  }
+});
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) Object.assign(state, s); } catch (e) {}
+  try {
+    const data=JSON.parse(localStorage.getItem(KEY));
+    if(data){historySteps=Array.isArray(data._undo)?data._undo.slice(-10):[];delete data._undo;Object.assign(state,data);}
+  } catch {}
+  migrate(); lastSaved=snapshot(); syncHistory();
 }
 function migrate() {
   const W = state.W, H = state.H;
@@ -212,6 +267,9 @@ function migrate() {
     if (!z.created) z.created = gnow();
     z.rot = Number(z.rot) || 0;
     z.days = Math.max(1, Number(z.days) || 14);
+    if (z.parts && z.rings?.length>1 && z.rings.slice(1).some(r=>!inRing(z.rings[0],...r[0]))) {
+      z.points=outerHull(z.rings.flat()); z.rings=[z.points];
+    }
     if (!Array.isArray(z.points)) z.points = rectangle();
     if (!/^#[a-f0-9]{6}$/i.test(z.color)) z.color='#43875c';
   }
@@ -354,9 +412,10 @@ function toggleFlag(e, p) {
     if (p.x<0 || p.y<0 || p.x>state.W || p.y>state.H) return;
     state.flags.push({date:iso(gnow()), x:p.x/state.W, y:p.y/state.H});
   }
-  save(); renderFlags();
+  save(hit?'Удаление флажка':'Установка флажка'); renderFlags();
 }
 function renderAll() {
+  if(document.activeElement!==$('newDays'))$('newDays').value=state.newDays;
   $('newColor').style.background = state.newColor;
   renderFlags();
   $('hint').style.display = state.img ? 'none' : 'flex';
@@ -368,7 +427,7 @@ function renderAll() {
 const cur = () => state.zones.find(z => z.id === selId);
 function fillPanel(z) {
   $('splitZone').hidden = !z.parts;
-  $('shape').hidden = !!z.parts;
+  $('shape').hidden = false;
   $('pName').value = z.name || ''; $('pColor').style.background = z.color; $('pDays').value = z.days;
   $('pDone').value = z.done == null ? '' : iso(z.done);
   $('pInfo').textContent = longAge(z);
@@ -376,54 +435,61 @@ function fillPanel(z) {
 function select(id) {
   hidePalette();
   if(selId!==id) shape=false;
-  $('shape').classList.toggle('on',shape); $('resetShape').hidden=!shape;
+  addingVertex=false; syncShapeTools();
   selId = id;
   const z = cur();
   if (z && mode === 'draw') { fillPanel(z); panel.classList.add('open'); listPanel.classList.remove('open'); }
   else panel.classList.remove('open');
   renderZones();
 }
-function touchZone() { const z = cur(); if (!z) return; save(); renderZones(); renderList(); $('pInfo').textContent = longAge(z); }
-$('pName').oninput = e => { const z = cur(); if (z) { z.name = e.target.value; touchZone(); } };
-$('shape').onclick=()=>{shape=!shape; $('resetShape').hidden=!shape; $('shape').classList.toggle('on',shape);renderZones();};
-$('resetShape').onclick = () => {
-  const z = cur();
-  if (!z) return;
-  const previous = z.points;
-  z.points = rectangle();
-  touchZone();
-  toast('Контур восстановлен', () => {z.points = previous; save(); renderZones();});
+function touchZone(label) { const z = cur(); if (!z) return; save(label); renderZones(); renderList(); $('pInfo').textContent = longAge(z); }
+$('pName').onchange = e => { const z = cur(); if (z) { z.name = e.target.value; touchZone('Название зоны'); } };
+function syncShapeTools(){
+  $('shape').classList.toggle('on',shape);
+  $('resetShape').hidden=$('addVertex').hidden=!shape;
+  $('addVertex').classList.toggle('on',addingVertex);
+}
+$('shape').onclick=()=>{shape=!shape;addingVertex=false;syncShapeTools();renderZones();};
+$('addVertex').onclick=()=>{addingVertex=!addingVertex;syncShapeTools();renderZones();};
+$('resetShape').onclick=()=>{
+  const z=cur();
+  if(!z)return;
+  z.points=rectangle(); if(z.parts)z.rings=[z.points];
+  touchZone('Сброс контура');
 };
 $('newColor').onclick=paletteAtButton;
+$('newDays').onchange=e=>{
+  state.newDays=Math.max(1,Number(e.target.value)||14);
+  e.target.value=state.newDays; save('Срок новых зон');
+};
 function paletteAtButton(e){const r=e.currentTarget.getBoundingClientRect();showPalette(r.left+r.width/2,r.top,e.currentTarget.id);}
 $('pColor').onclick=paletteAtButton;
-$('pDays').oninput = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); touchZone(); } };
+$('pDays').onchange = e => { const z = cur(); if (z) { z.days = Math.max(1, +e.target.value || 1); touchZone('Срок зоны'); } };
 $('pDone').onchange = e => {
   const z = cur(); if (!z) return;
   z.done = e.target.value ? new Date(e.target.value + 'T12:00').getTime() : null;
-  touchZone();
+  touchZone('Дата обработки');
 };
-$('pNow').onclick = () => { const z = cur(); if (z) { z.done = gnow(); $('pDone').value = iso(z.done); touchZone(); } };
-$('pUrgent').onclick = () => { const z = cur(); if (z) { z.done = null; $('pDone').value = ''; touchZone(); } };
+$('pNow').onclick = () => { const z = cur(); if (z) { z.done = gnow(); $('pDone').value = iso(z.done); touchZone('Обработка зоны'); } };
+$('pUrgent').onclick = () => { const z = cur(); if (z) { z.done = null; $('pDone').value = ''; touchZone('Сброс обработки'); } };
 $('pDel').onclick = () => {
   const z = cur();
-  if (z && confirm('Удалить зону «' + (z.name || '') + '»?')) { state.zones = state.zones.filter(x => x !== z); save(); select(null); renderList(); }
+  if (z && confirm('Удалить зону «' + (z.name || '') + '»?')) { state.zones = state.zones.filter(x => x !== z); save('Удаление зоны'); select(null); renderList(); }
 };
 $('pClose').onclick = () => select(null);
 
 /* ---------- mark done / toast ---------- */
 let toastT;
-function toast(msg, undo) {
+function toast(msg) {
   const t = $('toast'); t.innerHTML = '';
   const s = document.createElement('span'); s.textContent = msg; t.appendChild(s);
-  if (undo) { const b = document.createElement('button'); b.textContent = 'Отменить'; b.onclick = () => { undo(); t.style.display = 'none'; }; t.appendChild(b); }
   t.style.display = 'flex';
   clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 5000);
 }
 function markDone(z) {
-  const prev = z.done;
-  z.done = gnow(); save(); renderAll();
-  toast('«' + (z.name || 'Зона') + '» обработана', () => { z.done = prev; save(); renderAll(); });
+  
+  z.done = gnow(); save('Обработка зоны'); renderAll();
+  toast('«' + (z.name || 'Зона') + '» обработана');
 }
 
 /* ---------- modes / header ---------- */
@@ -444,7 +510,7 @@ function syncGroup(){
   for(const id of ['groupColor','groupNow','groupUrgent','applyDays','groupDays','groupClear']) $(id).disabled=!group.size;
 }
 function toggleGroup(z){if(group.has(z.id)) group.delete(z.id);else group.add(z.id);syncGroup();renderZones();}
-function applyGroup(change){for(const z of state.zones) if(group.has(z.id))change(z);save();renderZones();renderList();}
+function applyGroup(change){for(const z of state.zones) if(group.has(z.id))change(z);save('Настройки выбранных зон');renderZones();renderList();}
 $('mPlan').onclick=()=>{setMode('plan');toast('Коснись карты, чтобы поставить флажок. Коснись флажка, чтобы убрать.');};
 $('mGroup').onclick=()=>setMode('group');
 $('groupAll').onclick=()=>{state.zones.forEach(z=>group.add(z.id));syncGroup();renderZones();};
@@ -459,21 +525,21 @@ $('bList').onclick = () => { menu.classList.remove('open'); panel.classList.remo
 $('bMenu').onclick = () => menu.classList.toggle('open');
 const closeMenu = () => menu.classList.remove('open');
 
-$('dPrev').onclick = () => { state.offset = (state.offset || 0) - DAY; save(); renderAll(); };
-$('dNext').onclick = () => { state.offset = (state.offset || 0) + DAY; save(); renderAll(); };
-$('dNow').onclick = () => { state.offset = 0; save(); renderAll(); };
+$('dPrev').onclick = () => { state.offset = (state.offset || 0) - DAY; save('Дата карты'); renderAll(); };
+$('dNext').onclick = () => { state.offset = (state.offset || 0) + DAY; save('Дата карты'); renderAll(); };
+$('dNow').onclick = () => { state.offset = 0; save('Дата карты'); renderAll(); };
 $('gDate').onchange = e => {
   if (!e.target.value) return;
   const d = new Date(e.target.value + 'T00:00'), n = new Date();
   d.setHours(n.getHours(), n.getMinutes(), n.getSeconds(), 0);
   state.offset = iso(d.getTime()) === iso(Date.now()) ? 0 : d.getTime() - Date.now();
-  save(); renderAll();
+  save('Дата карты'); renderAll();
 };
 
 $('resetAll').onclick = () => {
   if (!state.zones.length) return;
   if (!confirm('Сбросить все зоны? Они снова станут максимально срочными.')) return;
-  state.zones.forEach(z => z.done = null); save(); closeMenu(); renderAll();
+  state.zones.forEach(z => z.done = null); save('Сброс обработки'); closeMenu(); renderAll();
   if (cur()) fillPanel(cur());
 };
 
@@ -481,6 +547,7 @@ $('resetAll').onclick = () => {
 function setImage(src, after) {
   const im = new Image();
   im.onload = () => {
+    if(state.img!==src)return;
     state.W = im.naturalWidth; state.H = im.naturalHeight;
     stage.style.width = state.W + 'px'; stage.style.height = state.H + 'px';
     img.src = src;
@@ -504,7 +571,7 @@ function loadImageFile(file) {
         const f = c.width / state.W;
         state.zones.forEach(z => { z.cx *= f; z.cy *= f; z.w *= f; z.h *= f; });
       }
-      state.img = src; setImage(src,save);
+      state.img = src; setImage(src,()=>save('Замена фото'));
     };
     im.src = rd.result;
   };
@@ -539,8 +606,8 @@ $('importFile').onchange = e => {
       if (s.flags !== undefined && (!Array.isArray(s.flags) || s.flags.some(f=>!f || typeof f.date!=='string' || ![f.x,f.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)))) throw Error();
       if (!/^#[0-9a-f]{6}$/i.test(s.newColor)) delete s.newColor;
       setMode('draw');
-      state = Object.assign({ img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", offset:0, seq:0 }, s);
-      selId = null; panel.classList.remove('open'); closeMenu(); save();
+      state = Object.assign({ img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", newDays:14, offset:0, seq:0 }, s);
+      selId = null; panel.classList.remove('open'); closeMenu(); migrate(); save('Импорт карты');
       if (state.img) setImage(state.img); else { migrate(); renderAll(); }
     } catch (err) { alert('Не тот файл'); }
   };
@@ -568,9 +635,9 @@ function hidePalette() { palette.style.display = 'none'; }
 function pickColor(c) {
   state.newColor=c;
   $('newColor').style.background=c;
-  if(paletteTarget==='newColor'){save();hidePalette();return;}
+  if(paletteTarget==='newColor'){save('Цвет новых зон');hidePalette();return;}
   if(paletteTarget==='groupColor'){applyGroup(z=>z.color=c);hidePalette();return;}
-  const z = cur(); if (z) { z.color = c; save(); fillPanel(z); renderZones(); renderList(); }
+  const z = cur(); if (z) { z.color = c; save('Цвет зоны'); fillPanel(z); renderZones(); renderList(); }
   hidePalette(); if (z) panel.classList.add('open');
 }
 
@@ -588,6 +655,23 @@ function worldPoint(z, [x,y]) {
   const a=z.rot*Math.PI/180, dx=(x-.5)*z.w, dy=(y-.5)*z.h;
   return [z.cx+dx*Math.cos(a)-dy*Math.sin(a), z.cy+dx*Math.sin(a)+dy*Math.cos(a)];
 }
+// A single wrap joins separate footprints, including the space between them.
+function outerHull(points) {
+  const sorted=points.slice().sort((a,b)=>a[0]-b[0] || a[1]-b[1]);
+  function half(list) {
+    const chain=[];
+    for(const p of list){
+      while(chain.length>=2){
+        const a=chain[chain.length-2], b=chain[chain.length-1];
+        if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    chain.pop(); return chain;
+  }
+  return half(sorted).concat(half(sorted.reverse()));
+}
 function bounds(points) {
   let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
   for (const [x,y] of points) {
@@ -600,7 +684,7 @@ function unmerge(z) {
   if (!z.parts) return [z];
   const base=z.mergeBase;
   function transform(p) {
-    return worldPoint(z, [(p[0]-base.cx)/base.w+.5, (p[1]-base.cy)/base.h+.5]);
+    return worldPoint(z, localPoint(base,{x:p[0],y:p[1]}));
   }
   return z.parts.map(original => {
     const part={...original};
@@ -610,7 +694,7 @@ function unmerge(z) {
     const kx=z.w/base.w, ky=z.h/base.h;
     if (Math.abs(kx-ky)<1e-9) {
       [part.cx,part.cy]=transform([original.cx,original.cy]);
-      part.w*=kx; part.h*=ky; part.rot+=z.rot;
+      part.w*=kx; part.h*=ky; part.rot+=z.rot-base.rot;
     } else {
       const vertices=original.points.map(p=>transform(worldPoint(original,p)));
       Object.assign(part,bounds(vertices));
@@ -623,12 +707,12 @@ $('mergeZones').onclick = () => {
   const chosen=state.zones.filter(z=>group.has(z.id));
   if (chosen.length<2) return;
   const parts=chosen.flatMap(unmerge);
-  const polygons=parts.map(z=>[z.points.map(p=>worldPoint(z,p))]);
+  const polygons=chosen.map(z=>ringsOf(z).map(r=>r.map(p=>worldPoint(z,p))));
   let union;
   try { union=polygonClipping.union(...polygons); }
   catch { toast('Не удалось объединить эти контуры'); return; }
   if (!union.length) { toast('У выбранных контуров нет площади'); return; }
-  const rings=union.flat().map(r=>r.slice(0,-1));
+  const rings=union.length===1 ? union[0].map(r=>r.slice(0,-1)) : [outerHull(union.map(poly=>poly[0]).flat())];
   const base=bounds(rings.flat());
   const first=chosen.find(z=>z.id===group.values().next().value) || chosen[0];
   const merged={...base, id:'m'+Date.now(), name:first.name, created:gnow(), parts};
@@ -638,14 +722,14 @@ $('mergeZones').onclick = () => {
   merged.points=merged.rings[0];
   state.zones=state.zones.filter(z=>!group.has(z.id));
   state.zones.push(merged);
-  save(); setMode('draw'); select(merged.id); renderList();
+  save('Слияние зон'); setMode('draw'); select(merged.id); renderList();
 };
 $('splitZone').onclick = () => {
   const z=cur();
   if (!z || !z.parts) return;
   const parts=unmerge(z);
   state.zones.splice(state.zones.indexOf(z),1,...parts);
-  save(); setMode('group');
+  save('Разъединение зоны'); setMode('group');
   parts.forEach(p=>group.add(p.id)); syncGroup(); renderZones(); renderList();
 };
 function zoneAt(p) {
@@ -675,10 +759,10 @@ function cornerAt(cx, cy) {
 }
 
 function shapeHandles(z){
-  const handles=z.points.map(([x,y],index)=>({x,y,index,mid:false}));
-  return handles.concat(handles.map((v,i)=>{
-    const next=handles[(i+1)%handles.length];
-    return {x:(v.x+next.x)/2,y:(v.y+next.y)/2,index:i+1,mid:true};
+  return ringsOf(z).flatMap((ring,ringIndex)=>ring.map(([x,y],index)=>{
+    if (!addingVertex) return {x,y,index,ringIndex};
+    const next=ring[(index+1)%ring.length];
+    return {x:(x+next[0])/2,y:(y+next[1])/2,index:index+1,ringIndex,mid:true};
   }));
 }
 function localPoint(z,p){
@@ -696,12 +780,19 @@ function vertexAt(z,p){
 }
 // Refit the local frame while preserving every world-space vertex.
 function refit(z){
-  const xs=z.points.map(p=>p[0]),ys=z.points.map(p=>p[1]);
+  const rings=ringsOf(z), all=rings.flat();
+  const xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
   const left=Math.min(...xs),top=Math.min(...ys),w=Math.max(...xs)-left,h=Math.max(...ys)-top;
   if(w<.00001 || h<.00001)return;
+  if(z.parts)z.parts=unmerge(z);
   const dx=(left+w/2-.5)*z.w,dy=(top+h/2-.5)*z.h,a=z.rot*Math.PI/180;
   z.cx+=dx*Math.cos(a)-dy*Math.sin(a);z.cy+=dx*Math.sin(a)+dy*Math.cos(a);
-  z.w*=w;z.h*=h;z.points=z.points.map(([x,y])=>[(x-left)/w,(y-top)/h]);
+  z.w*=w;z.h*=h;const normalized=rings.map(r=>r.map(([x,y])=>[(x-left)/w,(y-top)/h]));
+  z.points=normalized[0];
+  if(z.parts){
+    z.rings=normalized;
+    z.mergeBase={cx:z.cx,cy:z.cy,w:z.w,h:z.h,rot:z.rot,color:z.color,days:z.days,done:z.done};
+  }
 }
 /* ---------- gestures ---------- */
 const pts = new Map();
@@ -755,7 +846,8 @@ function onDown(e) {
   if (mode !== 'draw') { g.type = mode==='weed'?'weedtap':'grouptap'; g.z = zoneAt(p); return; }
   if(shape && cur()){
     const z=cur(),h=vertexAt(z,p);
-    if(h){g.type='vertex';g.z=z;g.index=h.index;if(h.mid)z.points.splice(h.index,0,[h.x,h.y]);updateZoneEl(z,els.get(z.id));return;}
+    if(h){g.type=h.mid?'addPoint':'vertex';g.z=z;g.handle=h;return;}
+    if(addingVertex){g.type='pan';return;}
     g.type='shapeTap';return;
   }
   g.type = 'press'; g.cn = cornerAt(e.clientX, e.clientY);
@@ -791,8 +883,9 @@ function onMove(e) {
       break;
     case 'draw': updateDraft(p); break;
     case 'vertex':
-      g.z.points[g.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));break;
-    case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
+      if(dist<3 && !g.moved)break;
+      g.moved=true; ringsOf(g.z)[g.handle.ringIndex][g.handle.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));break;
+    case 'addPoint':case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
     case 'pan':
@@ -831,22 +924,22 @@ function finishDraw(p) {
   if (w < min || h < min) { select(null); return; }
   const z = {
     points:rectangle(), id:'z' + Date.now(), cx:x0 + w / 2, cy:y0 + h / 2, w, h, rot:0,
-    color:state.newColor, days:Math.max(1, +$('newDays').value || 14),
+    color:state.newColor, days:state.newDays,
     done:null, created:gnow(), name:'Зона ' + (++state.seq)
   };
-  state.zones.push(z); save(); select(z.id); renderList();
+  state.zones.push(z); save('Новая зона'); select(z.id); renderList();
 }
 function endAction() {
   const z = g.z, el = els.get(z.id);
   if (el) el.classList.remove('act');
-  save(); renderList(); fillPanel(z);
+  save(({move:'Перемещение зоны',rotate:'Поворот зоны',resize:'Размер зоны'})[g.type]); renderList(); fillPanel(z);
   if (selId === z.id && mode === 'draw') panel.classList.add('open');
 }
 function cancelGesture() {
   if (!g) return;
   clearTimeout(g.timer);
   if (g.type === 'draw') draft.style.display = 'none';
-  if(g.type==='vertex'){refit(g.z);save();renderZones();}
+  if(g.type==='vertex' && g.moved){refit(g.z);save('Перемещение вершины');renderZones();}
   if (g.type === 'move' || g.type === 'rotate' || g.type === 'resize') endAction();
   g = null;
 }
@@ -861,7 +954,14 @@ function onUp(e) {
   switch (g.type) {
     case 'press': { const z = zoneAt(g.p0); select(z ? z.id : null); break; }
     case 'draw': finishDraw(p); break;
-    case 'vertex':refit(g.z);save();renderZones();break;
+    case 'vertex':if(g.moved){refit(g.z);save('Перемещение вершины');renderZones();}break;
+    case 'addPoint':{
+      if(Math.hypot(e.clientX-g.sx,e.clientY-g.sy)>8)break;
+      const h=g.handle;
+      ringsOf(g.z)[h.ringIndex].splice(h.index,0,[h.x,h.y]);
+      if(g.z.rings)g.z.points=g.z.rings[0];
+      addingVertex=false;syncShapeTools();save('Добавление вершины');renderZones();break;
+    }
     case 'shapeTap':{const z=zoneAt(p);select(z?.id || null);break;}
     case 'flagtap':toggleFlag(e,p);break;
     case 'grouptap':if(g.z)toggleGroup(g.z);break;
