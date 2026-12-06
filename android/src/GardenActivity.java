@@ -31,6 +31,10 @@ public final class GardenActivity extends Activity {
                     try { return new WebResourceResponse("text/html","UTF-8",getAssets().open("index.html")); }
                     catch (IOException ignored) {}
                 }
+                if ("https://zoning.local/vendor/polygon-clipping.js".equals(req.getUrl().toString())) {
+                    try { return new WebResourceResponse("application/javascript","UTF-8",getAssets().open("vendor/polygon-clipping.js")); }
+                    catch (IOException ignored) {}
+                }
                 return super.shouldInterceptRequest(v, req);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {

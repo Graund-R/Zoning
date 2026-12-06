@@ -38,15 +38,15 @@
 
   .z { position:absolute; pointer-events:none; }
   .z svg {width:100%;height:100%;overflow:visible}
-  .z polygon {stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+  .z path {stroke-width:calc(1px * var(--inv));vector-effect:non-scaling-stroke;stroke-linejoin:round}
   .z.sel:not(.editing-shape) {outline:calc(1px * var(--inv)) dashed #ffffffaa}
-  .z.sel polygon,.z.grouped polygon {stroke:#fff;stroke-dasharray:5 3;stroke-width:3}
+  .z.sel path,.z.grouped path {stroke:#fff;stroke-dasharray:calc(5px * var(--inv)) calc(3px * var(--inv));stroke-width:calc(1.5px * var(--inv))}
   .vertex {position:absolute;background:white;border:calc(2px * var(--inv)) solid #194c3e;border-radius:50%;width:calc(16px * var(--inv));height:calc(16px * var(--inv));transform:translate(-50%,-50%)}
   .vertex.mid {width:calc(11px * var(--inv));height:calc(11px * var(--inv));background:#91edb2}
   .z .h { display:none; position:absolute; width:calc(30px * var(--inv)); height:calc(30px * var(--inv)); margin:calc(-15px * var(--inv)) 0 0 calc(-15px * var(--inv)); border-radius:50%; background:#fff; color:#000; font-style:normal; font-size:calc(16px * var(--inv)); line-height:1; align-items:center; justify-content:center; box-shadow:0 0 0 calc(2px * var(--inv)) rgba(0,0,0,.55); transform:rotate(calc(-1 * var(--r))); }
   .z.sel .h { display:flex; }
   .h.tl { left:0; top:0; } .h.tr { left:100%; top:0; } .h.bl { left:0; top:100%; } .h.br { left:100%; top:100%; }
-  #draft { display:none; position:absolute; z-index:5; pointer-events:none; border:calc(2px * var(--inv)) dashed #fff; background:rgba(255,255,255,.25); }
+  #draft { display:none; position:absolute; z-index:5; pointer-events:none; border:calc(1px * var(--inv)) dashed #fff; background:rgba(255,255,255,.25); }
 
   .sheet { display:none; position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px; z-index:15; box-shadow:0 -4px 16px rgba(0,0,0,.25); flex-direction:column; gap:8px; }
   .sheet.open { display:flex; }
@@ -141,20 +141,21 @@
   </div>
   <div class="line">
     <button id="pDel" class="danger">🗑 Удалить</button>
-    <button id="pClose">Готово</button>
+    <button id="splitZone" hidden>Разъединить</button><button id="pClose">Готово</button>
     <span id="pInfo" class="small"></span>
   </div>
 </div>
 
 <div id="groupPanel" class="sheet">
   <strong id="groupCount"></strong>
-  <div class="line"><button id="groupAll">Выбрать все</button><button id="groupClear">Снять выбор</button></div>
+  <div class="line"><button id="groupAll">Выбрать все</button><button id="groupClear">Снять выбор</button><button id="mergeZones">Объединить</button></div>
   <div class="line"><button id="groupColor" aria-label="Общий цвет">🎨</button><label>Срок, дн <input id="groupDays" type="number" min="1" placeholder="—"></label><button id="applyDays">Задать срок</button></div>
   <div class="line"><button id="groupNow">Обработаны сейчас</button><button id="groupUrgent">Срочно</button></div>
 </div>
 <div id="listPanel" class="sheet"></div>
 <div id="palette"></div>
 
+<script src="vendor/polygon-clipping.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const view = $('view'), stage = $('stage'), img = $('img'), draft = $('draft');
@@ -236,16 +237,17 @@ function fit() {
   T.s = fitS; T.x = (r.width - state.W * fitS) / 2; T.y = (r.height - state.H * fitS) / 2;
   applyT();
 }
+const limitZoom = s => clamp(s, fitS / 10, Math.max(40, fitS * 40));
 function zoomAt(cx, cy, k) {
   const r = view.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
-  const s = clamp(T.s * k, fitS * 0.5, 10);
+  const s = limitZoom(T.s * k);
   T.x = px - (px - T.x) * (s / T.s); T.y = py - (py - T.y) * (s / T.s); T.s = s;
   applyT();
 }
 function focusZone(z) {
   const r = view.getBoundingClientRect();
   const size = Math.max(z.w, z.h) * 1.7;
-  const s = clamp(Math.min(r.width, r.height * 0.6) / size, fitS, 6);
+  const s = limitZoom(Math.min(r.width, r.height * 0.6) / size);
   T.s = s; T.x = r.width / 2 - s * z.cx; T.y = r.height * 0.35 - s * z.cy;
   applyT();
 }
@@ -261,7 +263,7 @@ $('zFit').onclick = fit;
 /* ---------- rendering ---------- */
 function makeZoneEl() {
   const el = document.createElement('div'); el.className = 'z';
-  el.innerHTML = '<svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon/></svg><div class="vertices"></div><i class="h tl">✥</i><i class="h tr">⟳</i><i class="h bl">🎨</i><i class="h br">⤡</i>';
+  el.innerHTML = '<svg viewBox="0 0 1 1" preserveAspectRatio="none"><path fill-rule="evenodd"/></svg><div class="vertices"></div><i class="h tl">✥</i><i class="h tr">⟳</i><i class="h bl">🎨</i><i class="h br">⤡</i>';
   return el;
 }
 function updateZoneEl(z, el) {
@@ -269,8 +271,8 @@ function updateZoneEl(z, el) {
   s.left = z.cx + 'px'; s.top = z.cy + 'px'; s.width = z.w + 'px'; s.height = z.h + 'px';
   s.transform = `translate(-50%,-50%) rotate(${z.rot}deg)`;
   s.setProperty('--r', z.rot + 'deg');
-  const poly = el.querySelector('polygon');
-  poly.setAttribute('points', z.points.map(p=>p.join(',')).join(' '));
+  const poly = el.querySelector('path');
+  poly.setAttribute('d', ringsOf(z).map(r => 'M' + r.map(p => p.join(',')).join('L') + 'Z').join(' '));
   poly.setAttribute('fill',hexToRgba(z.color,0.08+0.77*u));
   poly.setAttribute('stroke',z.color);
   const editing = z.id === selId && mode === 'draw';
@@ -365,6 +367,8 @@ function renderAll() {
 /* ---------- selection & panel ---------- */
 const cur = () => state.zones.find(z => z.id === selId);
 function fillPanel(z) {
+  $('splitZone').hidden = !z.parts;
+  $('shape').hidden = !!z.parts;
   $('pName').value = z.name || ''; $('pColor').style.background = z.color; $('pDays').value = z.days;
   $('pDone').value = z.done == null ? '' : iso(z.done);
   $('pInfo').textContent = longAge(z);
@@ -435,6 +439,7 @@ function setMode(m) {
 }
 function syncGroup(){
   $('groupPanel').classList.toggle('open',mode==='group' && !listPanel.classList.contains('open'));
+  $('mergeZones').disabled = group.size < 2;
   $('groupCount').textContent=group.size ? 'Выбрано зон: '+group.size : 'Коснись зон на карте';
   for(const id of ['groupColor','groupNow','groupUrgent','applyDays','groupDays','groupClear']) $(id).disabled=!group.size;
 }
@@ -525,6 +530,12 @@ $('importFile').onchange = e => {
       const s = JSON.parse(rd.result);
       if(!Array.isArray(s.zones) || s.img && !/^data:image\/(png|jpeg|webp);base64,/i.test(s.img))throw Error();
       if(s.zones.some(z=>!z || !/^#[0-9a-f]{6}$/i.test(z.color) || z.points && (!Array.isArray(z.points)||z.points.length<3||!z.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))))throw Error();
+      const validRing=r=>Array.isArray(r) && r.length>=3 && r.every(p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite));
+      const validFrame=f=>f && [f.cx,f.cy,f.w,f.h,f.rot].every(Number.isFinite) && f.w>0 && f.h>0;
+      if (s.zones.some(z=>(z.parts || z.rings || z.mergeBase) && !(
+        validFrame(z) && validFrame(z.mergeBase) && Array.isArray(z.rings) && z.rings.length && z.rings.every(validRing) &&
+        Array.isArray(z.parts) && z.parts.length>=2 && z.parts.every(p=>validFrame(p) && validRing(p.points) && /^#[0-9a-f]{6}$/i.test(p.color))
+      ))) throw Error();
       if (s.flags !== undefined && (!Array.isArray(s.flags) || s.flags.some(f=>!f || typeof f.date!=='string' || ![f.x,f.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)))) throw Error();
       if (!/^#[0-9a-f]{6}$/i.test(s.newColor)) delete s.newColor;
       setMode('draw');
@@ -564,18 +575,86 @@ function pickColor(c) {
 }
 
 /* ---------- geometry ---------- */
+const ringsOf = z => z.rings || [z.points];
+function inRing(ring, x, y) {
+  let inside = false;
+  for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+    const [ax,ay]=ring[i], [bx,by]=ring[j];
+    if ((ay>y)!==(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
+  }
+  return inside;
+}
+function worldPoint(z, [x,y]) {
+  const a=z.rot*Math.PI/180, dx=(x-.5)*z.w, dy=(y-.5)*z.h;
+  return [z.cx+dx*Math.cos(a)-dy*Math.sin(a), z.cy+dx*Math.sin(a)+dy*Math.cos(a)];
+}
+function bounds(points) {
+  let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+  for (const [x,y] of points) {
+    left=Math.min(left,x); right=Math.max(right,x);
+    top=Math.min(top,y); bottom=Math.max(bottom,y);
+  }
+  return {cx:(left+right)/2, cy:(top+bottom)/2, w:right-left, h:bottom-top, rot:0};
+}
+function unmerge(z) {
+  if (!z.parts) return [z];
+  const base=z.mergeBase;
+  function transform(p) {
+    return worldPoint(z, [(p[0]-base.cx)/base.w+.5, (p[1]-base.cy)/base.h+.5]);
+  }
+  return z.parts.map(original => {
+    const part={...original};
+    for (const key of ['color','days','done']) {
+      if (z[key]!==base[key]) part[key]=z[key];
+    }
+    const kx=z.w/base.w, ky=z.h/base.h;
+    if (Math.abs(kx-ky)<1e-9) {
+      [part.cx,part.cy]=transform([original.cx,original.cy]);
+      part.w*=kx; part.h*=ky; part.rot+=z.rot;
+    } else {
+      const vertices=original.points.map(p=>transform(worldPoint(original,p)));
+      Object.assign(part,bounds(vertices));
+      part.points=vertices.map(([x,y])=>localPoint(part,{x,y}));
+    }
+    return part;
+  });
+}
+$('mergeZones').onclick = () => {
+  const chosen=state.zones.filter(z=>group.has(z.id));
+  if (chosen.length<2) return;
+  const parts=chosen.flatMap(unmerge);
+  const polygons=parts.map(z=>[z.points.map(p=>worldPoint(z,p))]);
+  let union;
+  try { union=polygonClipping.union(...polygons); }
+  catch { toast('Не удалось объединить эти контуры'); return; }
+  if (!union.length) { toast('У выбранных контуров нет площади'); return; }
+  const rings=union.flat().map(r=>r.slice(0,-1));
+  const base=bounds(rings.flat());
+  const first=chosen.find(z=>z.id===group.values().next().value) || chosen[0];
+  const merged={...base, id:'m'+Date.now(), name:first.name, created:gnow(), parts};
+  for (const key of ['color','days','done']) base[key]=merged[key]=first[key];
+  merged.mergeBase=base;
+  merged.rings=rings.map(r=>r.map(([x,y])=>localPoint(merged,{x,y})));
+  merged.points=merged.rings[0];
+  state.zones=state.zones.filter(z=>!group.has(z.id));
+  state.zones.push(merged);
+  save(); setMode('draw'); select(merged.id); renderList();
+};
+$('splitZone').onclick = () => {
+  const z=cur();
+  if (!z || !z.parts) return;
+  const parts=unmerge(z);
+  state.zones.splice(state.zones.indexOf(z),1,...parts);
+  save(); setMode('group');
+  parts.forEach(p=>group.add(p.id)); syncGroup(); renderZones(); renderList();
+};
 function zoneAt(p) {
   for (let i = state.zones.length - 1; i >= 0; i--) {
     const z = state.zones[i], th = z.rot * Math.PI / 180, co = Math.cos(th), si = Math.sin(th);
     const dx = p.x - z.cx, dy = p.y - z.cy;
     const lx = dx * co + dy * si, ly = -dx * si + dy * co;
     const x=lx/z.w+0.5,y=ly/z.h+0.5;
-    let inside=false;
-    for(let i=0,j=z.points.length-1;i<z.points.length;j=i++){
-      const [ax,ay]=z.points[i],[bx,by]=z.points[j];
-      if((ay>y)!==(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
-    }
-    if(inside)return z;
+    if (ringsOf(z).reduce((inside, ring) => inside !== inRing(ring, x, y), false)) return z;
   }
   return null;
 }
@@ -662,7 +741,7 @@ function startPinch() {
 function doPinch() {
   const [a, b] = [...pts.values()], r = view.getBoundingClientRect();
   const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-  T.s = clamp(pinch.s0 * d / pinch.d0, fitS * 0.5, 10);
+  T.s = limitZoom(pinch.s0 * d / pinch.d0);
   T.x = mx - r.left - T.s * pinch.px; T.y = my - r.top - T.s * pinch.py;
   applyT();
 }

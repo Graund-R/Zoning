@@ -6,6 +6,7 @@ export KS_PASS
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 mkdir -p "$build/assets" "$build/classes" downloads
+cp -r vendor "$build/assets/"
 cp index.html "$build/assets/"
 "$BUILD_TOOLS/aapt" package -f -M android/AndroidManifest.xml -S android/res -A "$build/assets" -I "$ANDROID_JAR" -F "$build/app.apk"
 if [[ -n "${ECJ_JAR:-}" ]]; then
