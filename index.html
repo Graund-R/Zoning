@@ -37,7 +37,7 @@
   #toast button { padding:4px 10px; }
 
   .z { position:absolute; pointer-events:none; }
-  .z svg {width:100%;height:100%;overflow:visible}
+  .z svg {position:absolute;inset:0;display:block;width:100%;height:100%;overflow:visible}
   .z path {stroke-width:calc(1px * var(--inv));vector-effect:non-scaling-stroke;stroke-linejoin:round}
   .z.sel:not(.editing-shape) {outline:calc(1px * var(--inv)) dashed #ffffffaa}
   .z.sel path,.z.grouped path {stroke:#fff;stroke-dasharray:calc(5px * var(--inv)) calc(3px * var(--inv));stroke-width:calc(1.5px * var(--inv))}

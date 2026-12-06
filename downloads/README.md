@@ -1,6 +1,6 @@
 # Карта посадок для Android
 
-[Скачать APK версии 1.3](https://github.com/Graund-R/Zoning/raw/refs/heads/main/downloads/Zoning-1.3.apk)
+[Скачать APK версии 1.4](https://github.com/Graund-R/Zoning/raw/refs/heads/main/downloads/Zoning-1.4.apk)
 
 Требуется Android 7 или новее. Открой скачанный файл для установки. Последующие версии устанавливай поверх приложения, чтобы сохранить фото и зоны.
 
