@@ -43,6 +43,7 @@
   .z.sel path,.z.grouped path {stroke:#fff;stroke-dasharray:calc(5px * var(--inv)) calc(3px * var(--inv));stroke-width:calc(1.5px * var(--inv))}
   .vertex {position:absolute;background:white;border:calc(2px * var(--inv)) solid #194c3e;border-radius:50%;width:calc(16px * var(--inv));height:calc(16px * var(--inv));transform:translate(-50%,-50%)}
   #historyList {display:grid;gap:4px;max-height:32vh;overflow:auto}
+  .vertex.picked {background:#ffba3a;border-color:#402800}
   .vertex.mid {width:calc(11px * var(--inv));height:calc(11px * var(--inv));background:#91edb2}
   .z .h { display:none; position:absolute; width:calc(30px * var(--inv)); height:calc(30px * var(--inv)); margin:calc(-15px * var(--inv)) 0 0 calc(-15px * var(--inv)); border-radius:50%; background:#fff; color:#000; font-style:normal; font-size:calc(16px * var(--inv)); line-height:1; align-items:center; justify-content:center; box-shadow:0 0 0 calc(2px * var(--inv)) rgba(0,0,0,.55); transform:rotate(calc(-1 * var(--r))); }
   .z.sel .h { display:flex; }
@@ -62,7 +63,7 @@
   .bar i { display:block; height:100%; }
   .lrow button { padding:6px 12px; }
 
-  #loupe {position:fixed;z-index:45;pointer-events:none;width:112px;height:112px;border-radius:50%;border:2px solid white;box-shadow:0 2px 10px #0008;background:#24372d}
+  #loupe {position:fixed;z-index:45;pointer-events:none;width:min(176px,44vw,44vh);height:min(176px,44vw,44vh);border-radius:50%;border:2px solid white;box-shadow:0 2px 10px #0008;background:#24372d}
   #palette { display:none; position:fixed; z-index:40; width:258px; flex-wrap:wrap; gap:6px; padding:8px; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
   .sw { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); padding:0; }
   :root {--bg:#faf9f3;--fg:#203b31;--card:#eef1e8;--line:#cbd6cb;--accent:#286448;--muted:#57695f}
@@ -100,6 +101,7 @@
     <input id="gDate" type="date">
     <button id="dNext">▶</button>
     <button id="dNow">Сейчас</button>
+    <button id="undoBtn" title="Отменить действие" aria-label="Отменить действие">↶</button><button id="redoBtn" title="Повторить действие" aria-label="Повторить действие">↷</button>
     <span id="shift" class="small"></span>
   </div>
   <div id="menu">
@@ -127,14 +129,14 @@
 <div id="view">
   <div id="stage"><img id="img" alt=""><div id="draft"></div><div id="flags"></div></div>
   <div id="hint"><strong>Карта посадок</strong><span>Добавь фото огорода и обведи грядки.</span><label for="file">Выбрать фото</label></div>
-  <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="undoBtn" title="Отменить действие" aria-label="Отменить действие">↶</button><button id="zFit">⤢</button></div>
+  <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
   <div id="toast"></div>
 </div>
 
 <div id="panel" class="sheet">
   <div class="line">
     <input id="pName" type="text" placeholder="Название">
-    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button><button id="addVertex" hidden>＋ Вершина</button><button id="resetShape" hidden>Вернуть прямоугольник</button>
+    <button id="pColor" aria-label="Цвет зоны"></button><button id="shape">Контур</button><button id="addVertex" hidden>＋ Вершина</button><button id="pickVertices" hidden>Выбрать вершины</button><button id="weldVertices" hidden>Объединить</button><button id="resetShape" hidden>Вернуть прямоугольник</button>
     <label class="small">срок, дн <input id="pDays" type="number" min="1"></label>
   </div>
   <div class="line">
@@ -196,11 +198,12 @@ function hexToRgba(hex, a) {
 }
 
 /* ---------- storage ---------- */
-let historySteps=[], lastSaved;
+let historySteps=[], redoSteps=[], lastSaved;
 function snapshot() {
   return Object.fromEntries(Object.entries(state).map(([k,v])=>[k,k==='img'?v:JSON.stringify(v)]));
 }
 function syncHistory() {
+  $('redoBtn').disabled=!redoSteps.length;
   $('undoBtn').disabled=!historySteps.length;
   const list=$('historyList');
   list.replaceChildren();
@@ -214,7 +217,7 @@ function syncHistory() {
   });
 }
 function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify({...state,_undo:historySteps})); }
+  try { localStorage.setItem(KEY, JSON.stringify({...state,_undo:historySteps,_redo:redoSteps})); }
   catch {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch { alert('Не удалось сохранить карту. Используй «Сохранить в файл».'); }
@@ -225,17 +228,21 @@ function save(label='Изменение зоны') {
   const next=snapshot(), before={};
   for (const k of Object.keys(next)) if(next[k]!==lastSaved[k]) before[k]=lastSaved[k];
   if (!Object.keys(before).length) return;
+  redoSteps.length=0;
   historySteps.push({label,before});
   if(historySteps.length>10)historySteps.shift();
   lastSaved=next;
   persist();
 }
-function undoSteps(count=1) {
-  if (!historySteps.length) return;
+function undoSteps(count=1,redo=false) {
+  const from=redo?redoSteps:historySteps, to=redo?historySteps:redoSteps;
+  if (!from.length) return;
   cancelGesture();
   const previousImage=state.img;
-  while(count-- && historySteps.length){
-    const {before}=historySteps.pop();
+  while(count-- && from.length){
+    const {before,label}=from.pop();
+    const current=snapshot();
+    to.push({label,before:Object.fromEntries(Object.keys(before).map(k=>[k,current[k]]))});
     for(const [k,v] of Object.entries(before)) state[k]=k==='img'?v:JSON.parse(v);
   }
   lastSaved=snapshot(); persist();
@@ -243,16 +250,17 @@ function undoSteps(count=1) {
   if(state.img && state.img!==previousImage)setImage(state.img);
   else renderAll();
 }
+$('redoBtn').onclick=()=>undoSteps(1,true);
 $('undoBtn').onclick=()=>undoSteps();
 document.addEventListener('keydown',e=>{
-  if((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z' && !e.target.closest('input,textarea')){
-    e.preventDefault(); undoSteps();
+  if((e.ctrlKey || e.metaKey) && ['z','y'].includes(e.key.toLowerCase()) && !e.target.closest('input,textarea')){
+    e.preventDefault(); undoSteps(1,e.shiftKey || e.key.toLowerCase()==='y');
   }
 });
 function load() {
   try {
     const data=JSON.parse(localStorage.getItem(KEY));
-    if(data){historySteps=Array.isArray(data._undo)?data._undo.slice(-10):[];delete data._undo;Object.assign(state,data);}
+    if(data){historySteps=Array.isArray(data._undo)?data._undo.slice(-10):[];redoSteps=Array.isArray(data._redo)?data._redo.slice(-10):[];delete data._redo;delete data._undo;Object.assign(state,data);}
   } catch {}
   migrate(); lastSaved=snapshot(); syncHistory();
 }
@@ -353,6 +361,7 @@ function updateZoneEl(z, el) {
   if(editing && shape) for(const handle of shapeHandles(z)){
     const dot=document.createElement('i');
     dot.className='vertex'+(handle.mid?' mid':'');
+    dot.classList.toggle('picked',pickingVertices && handle.ringIndex===pickedRing && pickedVertices.has(handle.index));
     dot.style.left=handle.x*100+'%'; dot.style.top=handle.y*100+'%';
     vertices.appendChild(dot);
   }
@@ -442,10 +451,21 @@ function fillPanel(z) {
   $('pDone').value = z.done == null ? '' : iso(z.done);
   $('pInfo').textContent = longAge(z);
 }
+let pickingVertices=false, pickedRing=null;
+const pickedVertices=new Set();
+function stopPicking(){
+  pickingVertices=false; pickedRing=null; pickedVertices.clear();
+}
+function toggleVertex(h){
+  if(pickedVertices.size && h.ringIndex!==pickedRing){toast('Выбери вершины одного контура');return;}
+  pickedRing=h.ringIndex;
+  if(pickedVertices.has(h.index))pickedVertices.delete(h.index);else pickedVertices.add(h.index);
+  syncShapeTools();renderZones();
+}
 function select(id) {
   hidePalette();
   if(selId!==id) shape=false;
-  addingVertex=false; syncShapeTools();
+  stopPicking(); addingVertex=false; syncShapeTools();
   selId = id;
   const z = cur();
   if (z && mode === 'draw') { fillPanel(z); panel.classList.add('open'); listPanel.classList.remove('open'); }
@@ -458,10 +478,39 @@ function syncShapeTools(){
   $('shape').classList.toggle('on',shape);
   $('resetShape').hidden=$('addVertex').hidden=!shape;
   $('addVertex').classList.toggle('on',addingVertex);
+  $('pickVertices').hidden=!shape;
+  $('pickVertices').classList.toggle('on',pickingVertices);
+  $('weldVertices').hidden=!shape || !pickingVertices;
+  $('weldVertices').disabled=pickedVertices.size<2;
+  $('weldVertices').textContent='Объединить ('+pickedVertices.size+')';
 }
-$('shape').onclick=()=>{shape=!shape;addingVertex=false;syncShapeTools();renderZones();};
-$('addVertex').onclick=()=>{addingVertex=!addingVertex;syncShapeTools();renderZones();};
+$('shape').onclick=()=>{shape=!shape;stopPicking();addingVertex=false;syncShapeTools();renderZones();};
+$('addVertex').onclick=()=>{stopPicking();addingVertex=!addingVertex;syncShapeTools();renderZones();};
+$('pickVertices').onclick=()=>{
+  if(pickingVertices)stopPicking();else pickingVertices=true;
+  addingVertex=false;syncShapeTools();renderZones();
+};
+$('weldVertices').onclick=()=>{
+  const z=cur(), ring=ringsOf(z)[pickedRing];
+  if(!ring || pickedVertices.size<2)return;
+  if(ring.length-pickedVertices.size+1<3){toast('В контуре должны остаться хотя бы три вершины');return;}
+  const indices=[...pickedVertices];
+  const center=indices.reduce((sum,i)=>[sum[0]+ring[i][0],sum[1]+ring[i][1]],[0,0]).map(v=>v/indices.length);
+  const first=ring.findIndex((p,i)=>pickedVertices.has(i) && !pickedVertices.has((i+ring.length-1)%ring.length));
+  const updated=ring.flatMap((p,i)=>i===first?[center]:pickedVertices.has(i)?[]:[p]);
+  const rings=ringsOf(z).map((r,i)=>i===pickedRing?updated:r);
+  const area=r=>Math.abs(r.reduce((sum,a,i)=>{const b=r[(i+1)%r.length];return sum+a[0]*b[1]-a[1]*b[0];},0))/2;
+  const filled=rs=>area(rs[0])-rs.slice(1).reduce((sum,r)=>sum+area(r),0);
+  try {
+    const normalized=polygonClipping.union(rings);
+    if(normalized.length!==1 || normalized[0].length!==rings.length || area(updated)<1e-12 ||
+       Math.abs(filled(normalized[0])-filled(rings))>1e-9)throw Error();
+  }catch{toast('Эти вершины дают пересечение или вырожденный контур');return;}
+  if(z.rings)z.rings=rings;
+  z.points=rings[0];refit(z);stopPicking();syncShapeTools();touchZone('Объединение вершин');
+};
 $('resetShape').onclick=()=>{
+  stopPicking();addingVertex=false;syncShapeTools();
   const z=cur();
   if(!z)return;
   z.points=rectangle(); if(z.parts)z.rings=[z.points];
@@ -698,8 +747,41 @@ function closestBridge(first, second) {
   scan(first,second); scan(second,first);
   return best;
 }
+// Fill the overlapping run of nearby facing edges, including seams closed at one end.
+function seamPatches(polygons){
+  const edges=polygons.map(([outer])=>{
+    const box=bounds(outer);
+    const winding=Math.sign(outer.reduce((sum,a,i)=>{
+      const b=outer[(i+1)%outer.length];return sum+a[0]*b[1]-a[1]*b[0];
+    },0));
+    return outer.flatMap((a,i)=>{
+      const b=outer[(i+1)%outer.length],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+      return len?[{a,b,len,ux:dx/len,uy:dy/len,winding,depth:Math.min(box.w,box.h)}]:[];
+    });
+  });
+  const patches=[];
+  for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){
+    for(const e of edges[i])for(const f of edges[j]){
+      const cosine=e.ux*f.ux+e.uy*f.uy;
+      if(cosine*e.winding*f.winding>-.95)continue;
+      const project=p=>(p[0]-e.a[0])*e.ux+(p[1]-e.a[1])*e.uy;
+      const start=project(f.a),end=project(f.b);
+      const lo=Math.max(0,Math.min(start,end)),hi=Math.min(e.len,Math.max(start,end));
+      if(hi-lo<1e-8)continue;
+      const onE=t=>[e.a[0]+e.ux*t,e.a[1]+e.uy*t];
+      const onF=t=>{const k=(t-start)/(end-start);return [f.a[0]+k*(f.b[0]-f.a[0]),f.a[1]+k*(f.b[1]-f.a[1])];};
+      const gap=t=>{const p=onF(t);return e.winding*((p[0]-e.a[0])*e.uy-(p[1]-e.a[1])*e.ux);};
+      const left=gap(lo),right=gap(hi),limit=Math.min(e.depth,f.depth)*.3;
+      if(Math.max(left,right)<=1e-8 || Math.max(left,right)>limit)continue;
+      const cross=lo+(hi-lo)*left/(left-right);
+      const u=left<0?cross:lo,v=right<0?cross:hi;
+      patches.push([[onE(u),onE(v),onF(v),onF(u)]]);
+    }
+  }
+  return patches;
+}
 function joinedOutline(polygons) {
-  let pieces=polygonClipping.union(...polygons);
+  let pieces=polygonClipping.union(...polygons,...seamPatches(polygons));
   while(pieces.length>1){
     let nearest=null, next;
     for(let i=1;i<pieces.length;i++){
@@ -906,8 +988,8 @@ function onDown(e) {
   if (mode !== 'draw') { g.type = mode==='weed'?'weedtap':'grouptap'; g.z = zoneAt(p); return; }
   if(shape && cur()){
     const z=cur(),h=vertexAt(z,p);
-    if(h){g.type=h.mid?'addPoint':'vertex';g.z=z;g.handle=h;return;}
-    if(addingVertex){g.type='pan';return;}
+    if(h){g.type=pickingVertices?'pickPoint':h.mid?'addPoint':'vertex';g.z=z;g.handle=h;return;}
+    if(addingVertex || pickingVertices){g.type='pan';return;}
     g.type='shapeTap';return;
   }
   g.type = 'press'; g.cn = cornerAt(e.clientX, e.clientY);
@@ -933,7 +1015,7 @@ function startAction() {
 
 const loupe=$('loupe');
 function showLoupe(e,focus) {
-  const size=112, mid=size/2, zoom=T.s*2.5;
+  const size=Math.min(176,innerWidth*.44,innerHeight*.44), mid=size/2, zoom=T.s*3;
   const pixels=Math.round(size*Math.min(devicePixelRatio || 1,3));
   if(loupe.width!==pixels || loupe.height!==pixels)loupe.width=loupe.height=pixels;
   loupe.hidden=false;
@@ -975,7 +1057,7 @@ function onMove(e) {
       if(dist<3 && !g.moved)break;
       g.moved=true; ringsOf(g.z)[g.handle.ringIndex][g.handle.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));
       showLoupe(e,clampPt(p));break;
-    case 'addPoint':case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
+    case 'pickPoint':case 'addPoint':case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
     case 'pan':
@@ -1049,6 +1131,7 @@ function onUp(e) {
     case 'press': { const z = zoneAt(g.p0); select(z ? z.id : null); break; }
     case 'draw': finishDraw(p); break;
     case 'vertex':if(g.moved){refit(g.z);save('Перемещение вершины');renderZones();}break;
+    case 'pickPoint':if(Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<=8)toggleVertex(g.handle);break;
     case 'addPoint':{
       if(Math.hypot(e.clientX-g.sx,e.clientY-g.sy)>8)break;
       const h=g.handle;
