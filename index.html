@@ -62,6 +62,7 @@
   .bar i { display:block; height:100%; }
   .lrow button { padding:6px 12px; }
 
+  #loupe {position:fixed;z-index:45;pointer-events:none;width:112px;height:112px;border-radius:50%;border:2px solid white;box-shadow:0 2px 10px #0008;background:#24372d}
   #palette { display:none; position:fixed; z-index:40; width:258px; flex-wrap:wrap; gap:6px; padding:8px; background:var(--bg); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
   .sw { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); padding:0; }
   :root {--bg:#faf9f3;--fg:#203b31;--card:#eef1e8;--line:#cbd6cb;--accent:#286448;--muted:#57695f}
@@ -156,6 +157,7 @@
 </div>
 <div id="listPanel" class="sheet"></div>
 <div id="palette"></div>
+<canvas id="loupe" aria-hidden="true" hidden></canvas>
 
 <script src="vendor/polygon-clipping.js"></script>
 <script>
@@ -268,7 +270,15 @@ function migrate() {
     z.rot = Number(z.rot) || 0;
     z.days = Math.max(1, Number(z.days) || 14);
     if (z.parts && z.rings?.length>1 && z.rings.slice(1).some(r=>!inRing(z.rings[0],...r[0]))) {
-      z.points=outerHull(z.rings.flat()); z.rings=[z.points];
+      const polygons=[];
+      for(const r of z.rings){
+        if(!polygons.length || !inRing(polygons[polygons.length-1][0],...r[0]))polygons.push([r]);
+        else polygons[polygons.length-1].push(r);
+      }
+      try {
+        const rings=joinedOutline(polygons);
+        if(rings.length){z.rings=rings; z.points=rings[0];}
+      } catch { /* Retain the saved outline if legacy geometry cannot be joined. */ }
     }
     if (!Array.isArray(z.points)) z.points = rectangle();
     if (!/^#[a-f0-9]{6}$/i.test(z.color)) z.color='#43875c';
@@ -655,7 +665,7 @@ function worldPoint(z, [x,y]) {
   const a=z.rot*Math.PI/180, dx=(x-.5)*z.w, dy=(y-.5)*z.h;
   return [z.cx+dx*Math.cos(a)-dy*Math.sin(a), z.cy+dx*Math.sin(a)+dy*Math.cos(a)];
 }
-// A single wrap joins separate footprints, including the space between them.
+// Convex boundary for the small connecting strip.
 function outerHull(points) {
   const sorted=points.slice().sort((a,b)=>a[0]-b[0] || a[1]-b[1]);
   function half(list) {
@@ -671,6 +681,57 @@ function outerHull(points) {
     chain.pop(); return chain;
   }
   return half(sorted).concat(half(sorted.reverse()));
+}
+// Connect separated pieces locally, leaving the rest of each boundary intact.
+function closestBridge(first, second) {
+  let best=null;
+  function scan(from,to) {
+    for(const ring of from) for(const p of ring) for(const target of to){
+      for(let i=1;i<target.length;i++){
+        const a=target[i-1], b=target[i], dx=b[0]-a[0], dy=b[1]-a[1];
+        const t=clamp(((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy || 1),0,1);
+        const q=[a[0]+dx*t,a[1]+dy*t], distance=Math.hypot(p[0]-q[0],p[1]-q[1]);
+        if(!best || distance<best.distance) best={p,q,distance};
+      }
+    }
+  }
+  scan(first,second); scan(second,first);
+  return best;
+}
+function joinedOutline(polygons) {
+  let pieces=polygonClipping.union(...polygons);
+  while(pieces.length>1){
+    let nearest=null, next;
+    for(let i=1;i<pieces.length;i++){
+      const candidate=closestBridge(pieces[0],pieces[i]);
+      if(!nearest || candidate.distance<nearest.distance){nearest=candidate;next=i;}
+    }
+    const sizes=[bounds(pieces[0][0]),bounds(pieces[next][0])];
+    const radius=Math.min(...sizes.map(b=>Math.min(b.w,b.h)))*.08;
+    const caps=[nearest.p,nearest.q].flatMap(([x,y])=>
+      Array.from({length:8},(_,i)=>[x+radius*Math.cos(i*Math.PI/4),y+radius*Math.sin(i*Math.PI/4)]));
+    const joined=polygonClipping.union(...pieces,[outerHull(caps)]);
+    if(joined.length>=pieces.length)throw Error('Disconnected outline');
+    pieces=joined;
+  }
+  if(!pieces.length)return [];
+  // Polygon clipping simplifies straight segments. Keep editable points on exposed edges.
+  const vertices=polygons.flat(2);
+  return pieces[0].map(closed=>{
+    const ring=[];
+    for(let i=1;i<closed.length;i++){
+      const a=closed[i-1], b=closed[i], dx=b[0]-a[0], dy=b[1]-a[1], len=Math.hypot(dx,dy);
+      ring.push(a);
+      const onEdge=[];
+      for(const p of vertices){
+        const x=p[0]-a[0], y=p[1]-a[1], along=(x*dx+y*dy)/len;
+        if(along>1e-8 && along<len-1e-8 && Math.abs(x*dy-y*dx)<len*1e-8)onEdge.push({p,along});
+      }
+      onEdge.sort((u,v)=>u.along-v.along);
+      for(let j=0;j<onEdge.length;j++)if(!j || onEdge[j].along-onEdge[j-1].along>1e-8)ring.push(onEdge[j].p);
+    }
+    return ring;
+  });
 }
 function bounds(points) {
   let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
@@ -708,11 +769,10 @@ $('mergeZones').onclick = () => {
   if (chosen.length<2) return;
   const parts=chosen.flatMap(unmerge);
   const polygons=chosen.map(z=>ringsOf(z).map(r=>r.map(p=>worldPoint(z,p))));
-  let union;
-  try { union=polygonClipping.union(...polygons); }
+  let rings;
+  try { rings=joinedOutline(polygons); }
   catch { toast('Не удалось объединить эти контуры'); return; }
-  if (!union.length) { toast('У выбранных контуров нет площади'); return; }
-  const rings=union.length===1 ? union[0].map(r=>r.slice(0,-1)) : [outerHull(union.map(poly=>poly[0]).flat())];
+  if (!rings.length) { toast('У выбранных контуров нет площади'); return; }
   const base=bounds(rings.flat());
   const first=chosen.find(z=>z.id===group.values().next().value) || chosen[0];
   const merged={...base, id:'m'+Date.now(), name:first.name, created:gnow(), parts};
@@ -871,6 +931,35 @@ function startAction() {
   els.get(z.id).classList.add('act');
 }
 
+const loupe=$('loupe');
+function showLoupe(e,focus) {
+  const size=112, mid=size/2, zoom=T.s*2.5;
+  const pixels=Math.round(size*Math.min(devicePixelRatio || 1,3));
+  if(loupe.width!==pixels || loupe.height!==pixels)loupe.width=loupe.height=pixels;
+  loupe.hidden=false;
+  loupe.style.left=clamp(e.clientX-mid,4,innerWidth-size-4)+'px';
+  loupe.style.top=clamp(e.clientY>size+28?e.clientY-size-24:e.clientY+26,4,innerHeight-size-4)+'px';
+  const c=loupe.getContext('2d');
+  c.setTransform(pixels/size,0,0,pixels/size,0,0);
+  c.fillStyle='#24372d'; c.fillRect(0,0,size,size);
+  c.save(); c.translate(mid,mid); c.scale(zoom,zoom); c.translate(-focus.x,-focus.y);
+  if(img.complete && img.naturalWidth)c.drawImage(img,0,0,state.W,state.H);
+  const reach=Math.SQRT2*mid/zoom;
+  for(const z of state.zones){
+    if(z!==g.z && Math.hypot(z.cx-focus.x,z.cy-focus.y)>Math.hypot(z.w,z.h)/2+reach)continue;
+    c.beginPath();
+    for(const ring of ringsOf(z)){
+      ring.forEach((p,i)=>{const [x,y]=worldPoint(z,p); if(i)c.lineTo(x,y);else c.moveTo(x,y);});
+      c.closePath();
+    }
+    c.fillStyle=hexToRgba(z.color,.08+.77*urgency(z)); c.fill('evenodd');
+    c.strokeStyle=z===g.z?'#fff':z.color; c.lineWidth=1.4/zoom; c.stroke();
+  }
+  c.restore();
+  c.beginPath(); c.arc(mid,mid,4,0,2*Math.PI);
+  c.strokeStyle='#213b32'; c.lineWidth=3; c.stroke();
+  c.strokeStyle='#fff'; c.lineWidth=1.2; c.stroke();
+}
 function onMove(e) {
   const dist = Math.hypot(e.clientX - g.sx, e.clientY - g.sy);
   const p = toStage(e.clientX, e.clientY);
@@ -884,7 +973,8 @@ function onMove(e) {
     case 'draw': updateDraft(p); break;
     case 'vertex':
       if(dist<3 && !g.moved)break;
-      g.moved=true; ringsOf(g.z)[g.handle.ringIndex][g.handle.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));break;
+      g.moved=true; ringsOf(g.z)[g.handle.ringIndex][g.handle.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));
+      showLoupe(e,clampPt(p));break;
     case 'addPoint':case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
@@ -894,7 +984,9 @@ function onMove(e) {
     case 'move': {
       const z = g.z;
       z.cx = clamp(g.cx0 + p.x - g.p0.x, 0, state.W); z.cy = clamp(g.cy0 + p.y - g.p0.y, 0, state.H);
-      updateZoneEl(z, els.get(z.id)); break;
+      updateZoneEl(z, els.get(z.id));
+      if(dist>=3 || !loupe.hidden)showLoupe(e,{x:g.p0.x+z.cx-g.cx0,y:g.p0.y+z.cy-g.cy0});
+      break;
     }
     case 'rotate': {
       const z = g.z;
@@ -936,6 +1028,7 @@ function endAction() {
   if (selId === z.id && mode === 'draw') panel.classList.add('open');
 }
 function cancelGesture() {
+  loupe.hidden=true;
   if (!g) return;
   clearTimeout(g.timer);
   if (g.type === 'draw') draft.style.display = 'none';
@@ -946,6 +1039,7 @@ function cancelGesture() {
 function onUp(e) {
   pts.delete(e.pointerId);
   if (pinch && pts.size < 2) pinch = null;
+  if(g?.id===e.pointerId)loupe.hidden=true;
   const wasConsumed = consumed;
   if (pts.size === 0) consumed = false;
   if (wasConsumed || !g || g.id !== e.pointerId) return;
