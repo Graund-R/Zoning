@@ -38,6 +38,10 @@ public final class GardenActivity extends Activity {
                 return super.shouldInterceptRequest(v, req);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                if (req.isForMainFrame() && "https://zoning.local/inventories".equals(req.getUrl().toString())) {
+                    startActivity(new Intent(GardenActivity.this, InventoryActivity.class));
+                    return true;
+                }
                 if (req.isForMainFrame() && UPDATES.equals(req.getUrl().toString()))
                     startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl()));
                 return true;

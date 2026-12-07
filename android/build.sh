@@ -10,9 +10,9 @@ cp -r vendor "$build/assets/"
 cp index.html "$build/assets/"
 "$BUILD_TOOLS/aapt" package -f -M android/AndroidManifest.xml -S android/res -A "$build/assets" -I "$ANDROID_JAR" -F "$build/app.apk"
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -proc:none -bootclasspath "$ANDROID_JAR" -d "$build/classes" android/src/*.java
+  java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -proc:none -classpath "$ANDROID_JAR" -d "$build/classes" android/src/*.java
 else
-  javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d "$build/classes" android/src/*.java
+  javac -source 8 -target 8 -classpath "$ANDROID_JAR" -d "$build/classes" android/src/*.java
 fi
 find "$build/classes" -name '*.class' -print0 | xargs -0 "$BUILD_TOOLS/d8" --min-api 24 --lib "$ANDROID_JAR" --output "$build"
 (cd "$build" && zip -q app.apk classes.dex)
