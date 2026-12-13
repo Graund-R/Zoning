@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'none'; object-src 'none'; base-uri 'none'">
 <title>Прополка: зоны огорода</title>
 <style>
   :root { --bg:#fff; --fg:#1d1d1b; --muted:#6b6b66; --card:#f2f1ec; --line:#d8d6cc; --accent:#2f7d32; --warn:#d9822b; }
@@ -114,10 +115,16 @@
     <details><summary>История действий</summary><div id="historyList"></div></details>
     <a href="https://github.com/Graund-R/Zoning/tree/main/downloads">Версии APK и обновления ↗</a>
     <button id="resetAll">⟲ Сбросить все (макс. приоритет)</button>
-    <div class="line">
-      <button id="exportBtn">⬇ Сохранить в файл</button>
-      <label class="btn">⬆ Загрузить<input id="importFile" type="file" accept=".json" hidden></label>
-    </div>
+    <details id="backups"><summary>Сохранения</summary>
+      <div class="line">
+        <button id="manualCopy">Создать копию</button>
+        <button id="exportBtn">Экспорт</button>
+        <label class="btn">Импорт<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+      </div>
+      <label id="autoLabel"><input id="autoCopy" type="checkbox"> Автокопия раз в день</label>
+      <div id="copyStatus" class="small" role="status"></div>
+      <div id="copyList"></div>
+    </details>
     <div class="small">
       <b>Двумя пальцами</b> — масштаб и перемещение.<br>
       <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Потяни значок выбранной зоны: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер. В режиме «Контур» перетаскивай белые вершины. Чтобы добавить вершину, нажми «＋ Вершина» и коснись середины нужной стороны.<br>
@@ -167,6 +174,7 @@
 const $ = id => document.getElementById(id);
 const view = $('view'), stage = $('stage'), img = $('img'), draft = $('draft');
 const panel = $('panel'), listPanel = $('listPanel'), menu = $('menu'), palette = $('palette');
+const vault = location.hostname==='zoning.local' ? window.ZoningBackups : null;
 const KEY = 'weedZones.v1', DAY = 86400000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
@@ -218,6 +226,11 @@ function syncHistory() {
   });
 }
 function persist() {
+  if(vault){
+    if(!vault.saveMap(JSON.stringify({...state,_undo:historySteps,_redo:redoSteps})))alert('Не удалось сохранить карту.');
+    else dailyCopy();
+    syncHistory(); return;
+  }
   try { localStorage.setItem(KEY, JSON.stringify({...state,_undo:historySteps,_redo:redoSteps})); }
   catch {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -260,7 +273,7 @@ document.addEventListener('keydown',e=>{
 });
 function load() {
   try {
-    const data=JSON.parse(localStorage.getItem(KEY));
+    const data=JSON.parse(vault?.map() ?? localStorage.getItem(KEY));
     if(data){historySteps=Array.isArray(data._undo)?data._undo.slice(-10):[];redoSteps=Array.isArray(data._redo)?data._redo.slice(-10):[];delete data._redo;delete data._undo;Object.assign(state,data);}
   } catch {}
   migrate(); lastSaved=snapshot(); syncHistory();
@@ -643,18 +656,7 @@ document.addEventListener('paste', e => {
 });
 
 /* ---------- export / import ---------- */
-$('exportBtn').onclick = () => {
-  if(location.hostname==='zoning.local'){prompt('zoning-export',JSON.stringify(state));return;}
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type:'application/json' }));
-  a.download = 'ogorod.json'; a.click();
-};
-$('importFile').onchange = e => {
-  const f = e.target.files[0]; if (!f) return;
-  const rd = new FileReader();
-  rd.onload = () => {
-    try {
-      const s = JSON.parse(rd.result);
+function validateMap(s) {
       if(!Array.isArray(s.zones) || s.img && !/^data:image\/(png|jpeg|webp);base64,/i.test(s.img))throw Error();
       if(s.zones.some(z=>!z || !/^#[0-9a-f]{6}$/i.test(z.color) || z.points && (!Array.isArray(z.points)||z.points.length<3||!z.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))))throw Error();
       const validRing=r=>Array.isArray(r) && r.length>=3 && r.every(p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite));
@@ -665,14 +667,78 @@ $('importFile').onchange = e => {
       ))) throw Error();
       if (s.flags !== undefined && (!Array.isArray(s.flags) || s.flags.some(f=>!f || typeof f.date!=='string' || ![f.x,f.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)))) throw Error();
       if (!/^#[0-9a-f]{6}$/i.test(s.newColor)) delete s.newColor;
-      setMode('draw');
-      state = Object.assign({ img:null, W:0, H:0, zones:[], flags:[], newColor:"#2e9e3e", newDays:14, offset:0, seq:0 }, s);
-      selId = null; panel.classList.remove('open'); closeMenu(); migrate(); save('Импорт карты');
-      if (state.img) setImage(state.img); else { migrate(); renderAll(); }
-    } catch (err) { alert('Не тот файл'); }
-  };
-  rd.readAsText(f); e.target.value = '';
+      if(s.zones.some(z=>typeof z.id!=='string' || !Number.isFinite(z.w) || !Number.isFinite(z.h) || ![z.cx??z.x,z.cy??z.y].every(Number.isFinite)))throw Error();
+      if([s.offset,s.W,s.H,s.seq,s.newDays].some(v=>v!==undefined && !Number.isFinite(v)))throw Error();
+      return s;
+}
+function exportText(text){
+  if(!text)throw Error('Не удалось прочитать данные.');
+  if(vault){prompt('zoning-export',text);return;}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+  a.download='ogorod.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function attempt(fn){
+  try{fn();}catch(e){alert(e.message || 'Файл повреждён или имеет несовместимый формат.');}
+}
+function restoreText(text){
+  const file=JSON.parse(text);
+  if(file?.format!==undefined){
+    if(!vault)throw Error('Открой полную копию в приложении Zoning для Android.');
+    const map=vault.inspect(text);
+    if(!map)throw Error('Файл повреждён или имеет несовместимый формат.');
+    validateMap(JSON.parse(map));
+    if(!confirm('Восстановить карту, инвентари и настройки? Текущее состояние будет сохранено отдельной копией.'))return;
+    if(!vault.restore(text))throw Error('Не удалось восстановить копию.');
+    location.reload(); return;
+  }
+  const s=validateMap(file);
+  if(!confirm('Загрузить карту из старого файла? Инвентари сохранятся.'))return;
+  if(vault && !vault.beforeRestore())throw Error('Не удалось сохранить текущее состояние.');
+  setMode('draw');
+  state={img:null,W:0,H:0,zones:[],flags:[],newColor:"#2e9e3e",newDays:14,offset:0,seq:0,...s};
+  delete state._undo; delete state._redo;
+  selId=null; panel.classList.remove('open');closeMenu();migrate();save('Импорт карты');
+  if(state.img)setImage(state.img);else {img.removeAttribute('src');renderAll();}
+}
+function dailyCopy(){
+  if(vault && !vault.daily())$('copyStatus').textContent='Не удалось создать автокопию. Проверь свободное место.';
+}
+function refreshCopies(){
+  if(!vault)return;
+  $('autoCopy').checked=vault.automatic();
+  const names=vault.list();
+  if(!names)throw Error('Не удалось открыть список копий.');
+  const list=$('copyList'); list.replaceChildren();
+  for(const name of JSON.parse(names)){
+    const [time,kind]=name.split('-');
+    const row=document.createElement('section'), title=document.createElement('strong'), actions=document.createElement('div');
+    actions.className='line'; row.style.marginTop='0.8em';
+    title.textContent=({manual:'Вручную',auto:'Авто',restore:'До восстановления'})[kind]+' · '+new Date(Number(time)).toLocaleString('ru');
+    const add=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>attempt(fn);actions.append(b);};
+    add('Восстановить',()=>restoreText(vault.read(name)));
+    add('Экспорт',()=>exportText(vault.read(name)));
+    add('Удалить',()=>{if(confirm('Удалить эту копию?')){if(!vault.remove(name))throw Error('Не удалось удалить копию.');refreshCopies();}});
+    row.append(title,actions);list.append(row);
+  }
+  if(!list.childElementCount)list.textContent='Пока нет сохранений.';
+}
+$('exportBtn').onclick=()=>attempt(()=>exportText(vault?vault.exportCurrent():JSON.stringify(state)));
+$('importFile').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{const text=await file.text();attempt(()=>restoreText(text));}catch{alert('Не удалось прочитать файл.');}
 };
+$('manualCopy').onclick=()=>attempt(()=>{
+  if(!vault.manual())throw Error('Не удалось записать копию.');
+  refreshCopies();$('copyStatus').textContent='Копия сохранена.';
+});
+$('autoCopy').onchange=()=>attempt(()=>{
+  if(!vault.automaticEnabled($('autoCopy').checked)){refreshCopies();throw Error('Не удалось сохранить настройку.');}
+  dailyCopy();refreshCopies();
+});
+$('backups').ontoggle=()=>{if($('backups').open)attempt(refreshCopies);};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){dailyCopy();if($('backups').open)attempt(refreshCopies);}});
+if(!vault){$('manualCopy').hidden=true;$('autoLabel').hidden=true;}
 
 /* ---------- palette ---------- */
 ['#e53935', '#d81b60', '#8e24aa', '#5e35b1', '#3949ab', '#1e88e5', '#039be5', '#00acc1',
@@ -1151,8 +1217,12 @@ function onUp(e) {
 
 /* ---------- start ---------- */
 load();
+if(vault && vault.map()===null){
+  if(!vault.saveMap(localStorage.getItem(KEY) || JSON.stringify(state)))alert('Не удалось перенести карту в хранилище сохранений.');
+}
+dailyCopy();
 if (state.img) setImage(state.img); else renderAll();
-setInterval(renderAll, 60000);
+setInterval(()=>{renderAll();if(!document.hidden)dailyCopy();}, 60000);
 </script>
 </body>
 </html>

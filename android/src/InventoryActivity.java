@@ -78,6 +78,7 @@ public final class InventoryActivity extends Activity {
             .putString("undo",new JSONArray(past).toString())
             .putString("redo",new JSONArray(future).toString()).commit();
         if(!saved)throw new JSONException("storage");
+        if(!new ZoningBackups(this).daily())toast("Не удалось создать автокопию");
         undo.clear();undo.addAll(past);redo.clear();redo.addAll(future);
     }
     void change(Change action){

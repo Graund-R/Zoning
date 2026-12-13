@@ -21,6 +21,7 @@ public final class GardenActivity extends Activity {
         getWindow().setStatusBarColor(0xff244536);
         web = new WebView(this);
         setContentView(web);
+        web.addJavascriptInterface(new ZoningBackups(this),"ZoningBackups");
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -63,7 +64,7 @@ public final class GardenActivity extends Activity {
                     out.write(value.getBytes(StandardCharsets.UTF_8));
                     startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                        .putExtra(Intent.EXTRA_TITLE,"ogorod.json"),2);
+                        .putExtra(Intent.EXTRA_TITLE,"Zoning-"+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT).format(new java.util.Date())+".json"),2);
                 } catch (IOException e) { exportError(); }
                 result.confirm("");
                 return true;

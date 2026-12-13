@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="garden.zoning.local" android:versionCode="8" android:versionName="1.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="garden.zoning.local" android:versionCode="9" android:versionName="1.8">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
   <application android:label="Карта посадок" android:icon="@drawable/garden" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
     <activity android:name=".InventoryActivity" android:exported="false" />

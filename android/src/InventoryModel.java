@@ -9,9 +9,13 @@ final class InventoryModel {
         final int w, h;
         final BitSet cells;
         Shape(int w, int h) {
+            this(w,h,true);
+        }
+        Shape(int w,int h,boolean filled) {
             this.w=w; this.h=h;
-            cells=new BitSet(Math.multiplyExact(w,h));
-            cells.set(0,w*h);
+            int size=Math.multiplyExact(w,h);
+            cells=new BitSet();
+            if(filled)cells.set(0,size);
         }
         boolean has(int x,int y) { return x>=0 && y>=0 && x<w && y<h && cells.get(y*w+x); }
         Shape resize(int width,int height) {
@@ -50,7 +54,7 @@ final class InventoryModel {
         }
         Entry(JSONObject data,boolean fresh) throws JSONException {
             this(fresh?UUID.randomUUID().toString():data.getString("id"),data.getBoolean("grid"),data.getString("name"),
-                data.getString("icon"),data.getInt("color"),new Shape(data.getInt("width"),data.getInt("height")));
+                data.getString("icon"),data.getInt("color"),new Shape(data.getInt("width"),data.getInt("height"),false));
             JSONArray mask=data.getJSONArray("mask");
             long[] words=new long[mask.length()];
             for(int i=0;i<words.length;i++) words[i]=Long.parseLong(mask.getString(i));
