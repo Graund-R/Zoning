@@ -20,12 +20,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Download verified Android SDK components
+        run: |
+          sdk="$RUNNER_TEMP/zoning-sdk"
+          mkdir -p "$sdk"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$sdk/build-tools.zip"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-35_r02.zip -o "$sdk/platform.zip"
+          (
+            cd "$sdk"
+            echo "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  build-tools.zip" | sha256sum -c -
+            echo "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0  platform.zip" | sha256sum -c -
+            unzip -q build-tools.zip
+            unzip -q platform.zip
+          )
       - name: Build unsigned APK and verify content
         run: |
-          export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export BUILD_TOOLS="$RUNNER_TEMP/zoning-sdk/android-15"
+          export ANDROID_JAR="$RUNNER_TEMP/zoning-sdk/android-35/android.jar"
           UNSIGNED=1 bash android/build.sh
           apk=downloads/Zoning-1.9-unsigned.apk
           test -s "$apk"
@@ -34,7 +45,7 @@ jobs:
           unzip -t "$apk"
           unzip -p "$apk" assets/index.html | cmp - index.html
           unzip -p "$apk" assets/vendor/polygon-clipping.js | cmp - vendor/polygon-clipping.js
-          unzip -p "$apk" classes.dex | head -c 8 | xxd
+          python3 -c 'import zipfile; assert zipfile.ZipFile("downloads/Zoning-1.9-unsigned.apk").read("classes.dex")[:4] == b"dex\n"'
           if "$BUILD_TOOLS/apksigner" verify "$apk"; then
             echo "Unexpectedly signed build"; exit 1
           fi
