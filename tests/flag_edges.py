@@ -7,11 +7,22 @@ from io import BytesIO
 from pathlib import Path
 import math
 import os
+import time
 
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+def wait_for(page,expression,timeout=10):
+    until=time.monotonic()+timeout
+    while time.monotonic()<until:
+        try:
+            if page.evaluate(expression):return
+        except Exception as exc:
+            if "Execution context was destroyed" not in str(exc):raise
+        time.sleep(.05)
+    raise AssertionError("Timed out: "+expression)
+
 buf = BytesIO()
 im = Image.new("RGB", (1000, 1000), "#8ca478")
 d = ImageDraw.Draw(im)
@@ -67,7 +78,7 @@ def test(page):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto((ROOT / "index.html").as_uri())
     page.locator("#file").set_input_files({"name":"test.jpg","mimeType":"image/jpeg","buffer":buf.getvalue()})
-    page.wait_for_function("state.W===1000 && state.H===1000")
+    wait_for(page,"state.W===1000 && state.H===1000")
     page.locator("#mPlan").tap()
     stage = page.locator("#stage").bounding_box()
     coords = [(0.12,0.12),(0.5,0.12),(0.86,0.12),(0.12,0.5),(0.86,0.5),
@@ -160,7 +171,7 @@ def test(page):
     page.locator("#redoBtn").tap()
     assert page.evaluate("dailyFlags().length") == 8
     page.reload()
-    page.wait_for_function("state.W===1000 && stage.style.display==='block'")
+    wait_for(page,"state.W===1000 && stage.style.display==='block'")
     tick(page)
     assert page.evaluate("dailyFlags().length") == 8
     # Dense flags loaded through the existing import flow cluster into count badges.
@@ -171,7 +182,7 @@ def test(page):
     }""")
     page.on("dialog",lambda dialog:dialog.accept())
     page.locator("#importFile").set_input_files({"name":"dense.json","mimeType":"application/json","buffer":fixture.encode()})
-    page.wait_for_function("dailyFlags().length===10")
+    wait_for(page,"dailyFlags().length===10")
     tick(page)
     for _ in range(5):page.locator("#zIn").tap()
     tick(page)

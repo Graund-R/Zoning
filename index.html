@@ -114,6 +114,7 @@
     <button id="undoBtn" title="Отменить действие" aria-label="Отменить действие">↶</button><button id="redoBtn" title="Повторить действие" aria-label="Повторить действие">↷</button>
     <span id="shift" class="small"></span>
   </div>
+  <button id="backupGuard" hidden class="warn" style="font-size:12px;padding:4px 8px;text-align:left">Внешние копии не настроены; внутренние исчезнут при удалении.</button>
   <div id="menu">
     <button id="openInventories" onclick="location.href='https://zoning.local/inventories'">Инвентари</button>
     <div class="line">
@@ -124,15 +125,36 @@
     <details><summary>История действий</summary><div id="historyList"></div></details>
     <a href="https://github.com/Graund-R/Zoning/tree/main/downloads">Версии APK и обновления ↗</a>
     <button id="resetAll">⟲ Сбросить все (макс. приоритет)</button>
-    <details id="backups"><summary>Сохранения</summary>
+    <details id="backups"><summary id="backupSummary">Сохранения</summary>
+      <section id="externalBackups" style="border:1px solid var(--line);border-radius:12px;padding:9px;margin:6px 0">
+        <strong>Внешние копии (переживают удаление)</strong>
+        <p id="externalFolder" class="warn">Внешние копии не настроены; внутренние исчезнут при удалении приложения.</p>
+        <p class="small">Выбери обычную папку, например Documents/Zoning или папку на SD-карте. Приложение не отправляет файлы в облако; выбранный тобой провайдер может синхронизировать их сам.</p>
+        <div class="line">
+          <button id="chooseExternal">Выбрать папку</button>
+          <button id="writeExternal" disabled>Записать копию сейчас</button>
+        </div>
+        <label id="externalAutoLabel"><input id="externalAuto" type="checkbox" disabled> Автоматические внешние копии после изменений</label>
+        <p class="small">Хранятся до 5 своих автокопий в выбранной папке. Ручные и прежние файлы не удаляются. После переустановки выбери ту же папку и восстанови нужный JSON.</p>
+        <div id="externalPending" class="small" role="status"></div>
+        <div id="externalLast" class="small"></div>
+        <div id="externalError" class="warn" role="alert"></div>
+        <button id="checkExternal" disabled>Проверить список внешних копий</button>
+        <div id="externalList"></div>
+      </section>
       <div class="line">
-        <button id="manualCopy">Создать копию</button>
-        <button id="exportBtn">Экспорт</button>
-        <label class="btn">Импорт<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+        <button id="exportBtn">Сохранить один внешний JSON…</button>
+        <label class="btn">Импорт JSON…<input id="importFile" type="file" accept=".json,application/json" hidden></label>
       </div>
-      <label id="autoLabel"><input id="autoCopy" type="checkbox"> Автокопия раз в день</label>
-      <div id="copyStatus" class="small" role="status"></div>
-      <div id="copyList"></div>
+      <section id="internalBackups">
+        <strong>Внутренние копии (исчезнут при удалении)</strong>
+        <p class="small">Для отмены изменений. Не заменяют внешний файл.</p>
+        <button id="manualCopy">Создать внутреннюю копию</button>
+        <label id="autoLabel"><input id="autoCopy" type="checkbox"> Внутренняя автокопия раз в день</label>
+        <div id="copyStatus" class="small" role="status"></div>
+        <div id="copyList"></div>
+      </section>
+      <p class="warn" id="browserBackupNotice" hidden>Данные браузера могут исчезнуть при очистке хранилища. Сохрани внешний JSON вручную и проверь его в «Загрузках».</p>
     </details>
     <div class="small">
       <b>Двумя пальцами</b> — масштаб и перемещение.<br>
@@ -835,31 +857,52 @@ function exportText(text){
   a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
   a.download='ogorod.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
+function showImportError(e){alert(e.message || 'Файл повреждён или имеет несовместимый формат.');}
 function attempt(fn){
-  try{fn();}catch(e){alert(e.message || 'Файл повреждён или имеет несовместимый формат.');}
+  try{const result=fn();if(result&&typeof result.catch==='function')result.catch(showImportError);}
+  catch(e){showImportError(e);}
 }
-function restoreText(text){
+async function checkImportedPhoto(src){
+  if(!src)return;
+  // Validate actual image decoding before changing any live data, not just its prefix.
+  await new Promise((resolve,reject)=>{
+    const image=new Image();
+    image.onload=()=>image.naturalWidth&&image.naturalHeight?resolve():reject(Error('Фото в копии повреждено.'));
+    image.onerror=()=>reject(Error('Фото в копии повреждено.'));
+    image.src=src;
+  });
+}
+async function restoreText(text){
   const file=JSON.parse(text);
   if(file?.format!==undefined){
     if(!vault)throw Error('Открой полную копию в приложении Zoning для Android.');
     const map=vault.inspect(text);
     if(!map)throw Error('Файл повреждён или имеет несовместимый формат.');
-    validateMap(JSON.parse(map));
+    const imported=validateMap(JSON.parse(map));
+    await checkImportedPhoto(imported.img);
     if(!confirm('Восстановить карту, инвентари и настройки? Текущее состояние будет сохранено отдельной копией.'))return;
     if(!vault.restore(text))throw Error('Не удалось восстановить копию.');
     location.reload(); return;
   }
   const s=validateMap(file);
+  await checkImportedPhoto(s.img);
   if(!confirm('Загрузить карту из старого файла? Инвентари сохранятся.'))return;
-  if(vault && !vault.beforeRestore())throw Error('Не удалось сохранить текущее состояние.');
-  setMode('draw');
-  state={img:null,W:0,H:0,zones:[],flags:[],newColor:"#2e9e3e",newDays:14,offset:0,seq:0,...s};
-  delete state._undo; delete state._redo;
-  selId=null; panel.classList.remove('open');closeMenu();migrate();save('Импорт карты');
-  if(state.img)setImage(state.img);else {img.removeAttribute('src');renderAll();}
+  if(vault){
+    if(!vault.restoreLegacy(JSON.stringify(s)))throw Error('Не удалось восстановить карту. Текущие данные сохранены.');
+    location.reload();return;
+  }
+  const next={img:null,W:0,H:0,zones:[],flags:[],newColor:"#2e9e3e",newDays:14,offset:0,seq:0,...s};
+  delete next._undo;delete next._redo;
+  // Browser import is transactional too: never replace the in-memory map until
+  // localStorage has actually accepted the new copy.
+  const before=snapshot();
+  const undo=historySteps.concat({label:'Импорт карты',before}).slice(-10);
+  try{localStorage.setItem(KEY,JSON.stringify({...next,_undo:undo,_redo:[]}));}
+  catch{throw Error('Не удалось сохранить импорт. Текущая карта не изменена.');}
+  location.reload();
 }
 function dailyCopy(){
-  if(vault && !vault.daily())$('copyStatus').textContent='Не удалось создать автокопию. Проверь свободное место.';
+  if(vault && !vault.daily())$('copyStatus').textContent='Не удалось создать внутреннюю автокопию. Проверь свободное место.';
 }
 function refreshCopies(){
   if(!vault)return;
@@ -887,15 +930,93 @@ $('importFile').onchange=async e=>{
 };
 $('manualCopy').onclick=()=>attempt(()=>{
   if(!vault.manual())throw Error('Не удалось записать копию.');
-  refreshCopies();$('copyStatus').textContent='Копия сохранена.';
+  refreshCopies();$('copyStatus').textContent='Внутренняя копия сохранена. Она исчезнет при удалении приложения.';
 });
 $('autoCopy').onchange=()=>attempt(()=>{
   if(!vault.automaticEnabled($('autoCopy').checked)){refreshCopies();throw Error('Не удалось сохранить настройку.');}
   dailyCopy();refreshCopies();
 });
-$('backups').ontoggle=()=>{if($('backups').open)attempt(refreshCopies);};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){dailyCopy();if($('backups').open)attempt(refreshCopies);}});
-if(!vault){$('manualCopy').hidden=true;$('autoLabel').hidden=true;}
+let externalRevision=null;
+const supportsExternal=!!(vault&&typeof vault.externalStatus==='function');
+function refreshExternal(force=false){
+  if(!supportsExternal)return;
+  const status=JSON.parse(vault.externalStatus());
+  const usable=status.configured&&status.access;
+  const guard=$('backupGuard');guard.hidden=false;
+  guard.className=usable&&status.lastName&&!status.error?'small':'warn';
+  guard.textContent=!usable?(status.configured?'⚠ Доступ к внешней папке потерян':'⚠ Внешние копии не настроены; внутренние исчезнут при удалении.'):
+    status.error?'⚠ Ошибка внешнего копирования':
+    status.lastName?'✓ Последняя внешняя копия · '+new Date(status.lastTime).toLocaleString('ru'):
+    '⚠ Внешняя папка выбрана, но проверенной копии пока нет.';
+  $('backupSummary').textContent=usable?'Сохранения · внешняя папка выбрана':'Сохранения · внешние не настроены';
+  $('externalFolder').textContent=usable?'Папка: '+status.folder:
+    (status.configured?'Внешняя папка недоступна: '+status.folder+'. Выбери её снова.':
+    'Внешние копии не настроены; внутренние исчезнут при удалении приложения.');
+  $('externalFolder').className=usable?'small':'warn';
+  $('chooseExternal').textContent=status.configured?'Сменить папку':'Выбрать папку';
+  $('writeExternal').disabled=!usable||!!status.busy;
+  $('checkExternal').disabled=!usable;
+  $('externalAuto').disabled=!usable&&!status.automatic;
+  $('externalAuto').checked=!!status.automatic;
+  $('externalPending').textContent=status.busy?'Выполняется запись или проверка…':
+    status.pending?'Ожидает автоматическая запись после изменений…':status.message||'';
+  $('externalLast').textContent=status.lastName?'Последняя подтверждённая внешняя копия: '+status.lastName+
+    ' · '+new Date(status.lastTime).toLocaleString('ru')+(usable?'':' (доступ сейчас потерян)'):'Подтверждённых внешних копий пока нет.';
+  $('externalError').textContent=[status.error,status.listError].filter(Boolean).join(' ');
+  if(force||externalRevision!==status.revision){
+    externalRevision=status.revision;
+    const list=$('externalList');list.replaceChildren();
+    if(usable){
+      const files=JSON.parse(vault.externalList()||'[]');
+      for(const file of files){
+        const row=document.createElement('section'),name=document.createElement('div'),date=document.createElement('div');
+        name.className='small';name.style.overflowWrap='anywhere';name.textContent=file.name;
+        date.className='small';date.textContent=file.date>0?new Date(file.date).toLocaleString('ru'):'Дата не указана провайдером';
+        const restore=document.createElement('button');restore.textContent='Восстановить';
+        restore.onclick=()=>attempt(()=>{
+          const text=vault.externalRead(file.id);
+          if(!text)throw Error('Не удалось прочитать внешний файл. Текущие данные не изменены.');
+          return restoreText(text);
+        });
+        row.append(name,date,restore);row.style.marginTop='8px';list.append(row);
+      }
+      if(!files.length)list.textContent='Внешних файлов Zoning в этой папке пока не найдено.';
+    }
+  }
+}
+$('chooseExternal').onclick=()=>prompt('zoning-choose-folder','');
+$('writeExternal').onclick=()=>attempt(()=>{
+  if(!vault.externalWrite())throw Error('Не удалось начать запись. Проверь доступ к папке.');
+  refreshExternal(true);
+});
+$('externalAuto').onchange=()=>attempt(()=>{
+  if(!vault.externalAutomatic($('externalAuto').checked)){
+    refreshExternal(true);throw Error('Не удалось изменить настройку внешнего копирования.');
+  }
+  refreshExternal(true);
+});
+$('checkExternal').onclick=()=>{vault.externalRefresh();refreshExternal(true);};
+$('backups').ontoggle=()=>{
+  if($('backups').open){
+    attempt(refreshCopies);
+    if(supportsExternal){vault.externalRefresh();refreshExternal(true);}
+  }
+};
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden){
+    dailyCopy();if($('backups').open)attempt(refreshCopies);
+    if(supportsExternal){if($('backups').open)vault.externalRefresh();refreshExternal(true);}
+  }
+});
+if(supportsExternal){
+  $('backupGuard').onclick=()=>{menu.classList.add('open');$('backups').open=true;vault.externalRefresh();refreshExternal(true);};
+  refreshExternal(true);
+  setInterval(()=>{if(!document.hidden)refreshExternal();},750);
+}else{
+  $('externalBackups').hidden=true;
+  if(!vault){$('internalBackups').hidden=true;$('browserBackupNotice').hidden=false;}
+}
+
 
 /* ---------- palette ---------- */
 ['#e53935', '#d81b60', '#8e24aa', '#5e35b1', '#3949ab', '#1e88e5', '#039be5', '#00acc1',

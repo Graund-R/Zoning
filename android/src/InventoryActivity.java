@@ -78,7 +78,8 @@ public final class InventoryActivity extends Activity {
             .putString("undo",new JSONArray(past).toString())
             .putString("redo",new JSONArray(future).toString()).commit();
         if(!saved)throw new JSONException("storage");
-        if(!new ZoningBackups(this).daily())toast("Не удалось создать автокопию");
+        if(!new ZoningBackups(this).daily())toast("Не удалось создать внутреннюю автокопию");
+        ZoningExternalBackups.get(this).changed();
         undo.clear();undo.addAll(past);redo.clear();redo.addAll(future);
     }
     void change(Change action){
@@ -411,5 +412,5 @@ public final class InventoryActivity extends Activity {
         old.getParent().requestDisallowInterceptTouchEvent(false);old.invalidate();
         if(b!=null&&model.fits(e,e.shape,b.grid,loc[0],loc[1]))place(e,b.grid,loc[0],loc[1]);
     }
-    @Override protected void onPause(){if(source!=null)finishDrag(false);super.onPause();}
+    @Override protected void onPause(){if(source!=null)finishDrag(false);ZoningExternalBackups.get(this).flush();super.onPause();}
 }

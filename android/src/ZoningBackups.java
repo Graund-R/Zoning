@@ -6,71 +6,39 @@ import android.webkit.JavascriptInterface;
 import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
 public final class ZoningBackups {
     private final SharedPreferences live;
     private final File folder;
+    private final ZoningExternalBackups external;
     ZoningBackups(Context context) {
         live=context.getSharedPreferences("inventory.v1",Context.MODE_PRIVATE);
         folder=new File(context.getFilesDir(),"backups");
+        external=ZoningExternalBackups.get(context);
     }
     private static void require(boolean valid) throws IOException {
         if(!valid) throw new IOException("Недопустимые данные или ошибка записи");
     }
     @JavascriptInterface public String map() { return live.getString("map",null); }
     @JavascriptInterface public boolean saveMap(String json) {
-        return live.edit().putString("map",json).commit();
+        String before=map();
+        boolean saved=live.edit().putString("map",json).commit();
+        if(saved&&!Objects.equals(before,json))external.changed();
+        return saved;
     }
     @JavascriptInterface public boolean automatic() { return live.getBoolean("automatic",false); }
     @JavascriptInterface public boolean automaticEnabled(boolean enabled) {
-        return live.edit().putBoolean("automatic",enabled).commit();
-    }
-    private JSONObject snapshot() throws Exception {
-        JSONObject map=new JSONObject(map());
-        map.remove("_undo"); map.remove("_redo");
-        return new JSONObject().put("map",map).put("inventory",new JSONArray(live.getString("state","[]")))
-            .put("automatic",automatic());
-    }
-    private static String digest(String value) throws Exception {
-        byte[] bytes=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        return android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP);
+        boolean before=automatic();
+        boolean saved=live.edit().putBoolean("automatic",enabled).commit();
+        if(saved&&before!=enabled)external.changed();
+        return saved;
     }
     private String pack() throws Exception {
-        String payload=snapshot().toString();
-        return new JSONObject().put("format","zoning").put("version",1).put("payload",payload)
-            .put("sha256",digest(payload)).toString();
-    }
-    private static JSONObject unpack(String text) throws Exception {
-        JSONObject file=new JSONObject(text);
-        require("zoning".equals(file.getString("format")) && file.getInt("version")==1);
-        String payload=file.getString("payload");
-        require(digest(payload).equals(file.getString("sha256")));
-        JSONObject data=new JSONObject(payload);
-        data.getJSONObject("map"); data.getBoolean("automatic");
-        JSONArray entries=data.getJSONArray("inventory");
-        Set<String> ids=new HashSet<>();
-        InventoryModel model=new InventoryModel();
-        for(int i=0;i<entries.length();i++){
-            JSONObject row=entries.getJSONObject(i);
-            int w=row.getInt("width"), h=row.getInt("height");
-            require(w>0 && h>0 && (long)w*h<=Integer.MAX_VALUE && ids.add(row.getString("id")) && !row.getString("id").isEmpty());
-        }
-        model.restore(entries.toString());
-        for(InventoryModel.Entry entry:model.entries){
-            require(entry.shape.cells.length()<=(long)entry.shape.w*entry.shape.h);
-            Set<String> path=new HashSet<>();
-            InventoryModel.Entry node=entry;
-            while(!node.parent.isEmpty()){
-                require(path.add(node.id));
-                InventoryModel.Entry parent=model.find(node.parent);
-                require(parent!=null && parent.grid!=node.grid);
-                node=parent;
-            }
-        }
-        return data;
+        Map<String,?> data=live.getAll();
+        return ZoningBackupFormat.pack(ZoningBackupFormat.snapshot((String)data.get("map"),(String)data.get("state"),
+            Boolean.TRUE.equals(data.get("automatic"))));
     }
     private String[] names() throws IOException {
         if(!folder.isDirectory())require(folder.mkdirs() || folder.isDirectory());
@@ -120,15 +88,47 @@ public final class ZoningBackups {
         }catch(Exception e){return false;}
     }
     @JavascriptInterface public String inspect(String text){
-        try{return unpack(text).getJSONObject("map").toString();}catch(Exception e){return null;}
+        try{return ZoningBackupFormat.unpack(text).getJSONObject("map").toString();}catch(Exception e){return null;}
     }
+    // SharedPreferences applies edits in memory before commit() reports disk failure.
+    // Roll back the exact touched keys on an unsuccessful transaction.
+    private boolean commitRestore(SharedPreferences.Editor edit,Map<String,?> before,String... keys){
+        if(edit.commit())return true;
+        SharedPreferences.Editor rollback=live.edit();
+        for(String key:keys){
+            Object old=before.get(key);
+            if(old instanceof String)rollback.putString(key,(String)old);
+            else if(old instanceof Boolean)rollback.putBoolean(key,(Boolean)old);
+            else if(old==null)rollback.remove(key);
+        }
+        rollback.commit();
+        return false;
+    }
+    @JavascriptInterface public boolean restoreLegacy(String text){
+        try {
+            JSONObject map=ZoningBackupFormat.legacy(text);
+            write("restore");
+            boolean saved=commitRestore(live.edit().putString("map",map.toString()),live.getAll(),"map");
+            if(saved)external.changed();
+            return saved;
+        }catch(Exception e){return false;}
+    }
+    @JavascriptInterface public String externalStatus(){return external.status();}
+    @JavascriptInterface public boolean externalAutomatic(boolean enabled){return external.setAuto(enabled);}
+    @JavascriptInterface public boolean externalWrite(){return external.manual();}
+    @JavascriptInterface public void externalRefresh(){external.refresh();}
+    @JavascriptInterface public String externalList(){return external.cachedList();}
+    @JavascriptInterface public String externalRead(String id){return external.readCopy(id);}
     @JavascriptInterface public boolean restore(String text){
         try{
-            JSONObject data=unpack(text);
+            JSONObject data=ZoningBackupFormat.unpack(text);
             write("restore");
-            return live.edit().putString("state",data.getJSONArray("inventory").toString())
+            Map<String,?> before=live.getAll();
+            boolean saved=commitRestore(live.edit().putString("state",data.getJSONArray("inventory").toString())
                 .putString("map",data.getJSONObject("map").toString()).putBoolean("automatic",data.getBoolean("automatic"))
-                .remove("undo").remove("redo").commit();
+                .remove("undo").remove("redo"),before,"state","map","automatic","undo","redo");
+            if(saved)external.changed();
+            return saved;
         }catch(Exception e){return false;}
     }
 }

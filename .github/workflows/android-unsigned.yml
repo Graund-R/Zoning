@@ -2,7 +2,7 @@ name: Build unsigned Android test package
 on:
   push:
     branches:
-      - feature/offscreen-flags-2027-01-01
+      - feature/external-backups-2027-01-01
     paths:
       - android/**
       - index.html
@@ -38,21 +38,21 @@ jobs:
           export BUILD_TOOLS="$RUNNER_TEMP/zoning-sdk/android-15"
           export ANDROID_JAR="$RUNNER_TEMP/zoning-sdk/android-35/android.jar"
           UNSIGNED=1 bash android/build.sh
-          apk=downloads/Zoning-1.9-unsigned.apk
+          apk=downloads/Zoning-1.10-unsigned.apk
           test -s "$apk"
           "$BUILD_TOOLS/aapt" dump badging "$apk" | tee /tmp/zoning-badging.txt
-          grep -F "package: name='garden.zoning.local' versionCode='10' versionName='1.9'" /tmp/zoning-badging.txt
+          grep -F "package: name='garden.zoning.local' versionCode='11' versionName='1.10'" /tmp/zoning-badging.txt
           unzip -t "$apk"
           unzip -p "$apk" assets/index.html | cmp - index.html
           unzip -p "$apk" assets/vendor/polygon-clipping.js | cmp - vendor/polygon-clipping.js
-          python3 -c 'import zipfile; assert zipfile.ZipFile("downloads/Zoning-1.9-unsigned.apk").read("classes.dex")[:4] == b"dex\n"'
+          python3 -c 'import zipfile; assert zipfile.ZipFile("downloads/Zoning-1.10-unsigned.apk").read("classes.dex")[:4] == b"dex\n"'
           if "$BUILD_TOOLS/apksigner" verify "$apk"; then
             echo "Unexpectedly signed build"; exit 1
           fi
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: Zoning-1.9-unsigned
-          path: downloads/Zoning-1.9-unsigned.apk
+          name: Zoning-1.10-unsigned
+          path: downloads/Zoning-1.10-unsigned.apk
           if-no-files-found: error
           retention-days: 7
