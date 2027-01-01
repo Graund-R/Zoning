@@ -82,6 +82,15 @@
   #newColor,#pColor,#groupColor {width:40px;height:36px;border:3px solid var(--line)}
   #palette {max-height:75dvh;overflow:auto}
   .day-flag {position:absolute;z-index:8;pointer-events:none;line-height:1;font-size:24px;transform-origin:bottom left;transform:translate(-3%, -100%) scale(var(--inv));filter:drop-shadow(0 1px 2px #19291d)}
+  /* Screen-space hints, outside the scaled image; the arrow points at the hidden flag. */
+  #edgeFlags {position:absolute;inset:0;z-index:9;pointer-events:none;}
+  .edge-flag {position:absolute;width:44px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;gap:4px;
+    transform:translate(-50%,-50%);pointer-events:auto;background:#24372d;color:#fff;border:1.5px solid #fff;
+    border-radius:12px;box-shadow:0 2px 6px #0009;font-size:17px;line-height:1;cursor:pointer}
+  .edge-arrow {width:11px;height:13px;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);flex:none;transform:rotate(var(--direction));}
+  .edge-count {position:absolute;top:-5px;right:-5px;min-width:16px;padding:2px 4px;border-radius:10px;
+    background:#fff;color:#24372d;font-size:11px;font-weight:700;line-height:1;text-align:center}
+
   @media(max-width:380px){#top .row:first-child{flex-wrap:wrap}}
 </style>
 </head>
@@ -129,6 +138,7 @@
       <b>Двумя пальцами</b> — масштаб и перемещение.<br>
       <b>Разметка:</b> проведи пальцем — новая зона (сразу максимальный приоритет). Коснись зоны — её свойства. Потяни значок выбранной зоны: ↖ переместить, ↗ повернуть, ↙ цвет, ↘ размер. В режиме «Контур» перетаскивай белые вершины. Чтобы добавить вершину, нажми «＋ Вершина» и коснись середины нужной стороны.<br>
       <b>Полоть:</b> коснись зоны — «обработана», она становится прозрачной и со временем темнеет. Один палец двигает карту.<br>
+      <b>План:</b> флажки выбранного дня остаются у края экрана, если находятся за его пределами. Коснись указателя, чтобы показать флажок; число означает несколько флажков в этом направлении.<br>
       <b>Дата вверху</b> — общее время приложения. По умолчанию это реальное время (идёт и когда приложение закрыто). Её можно мотать вперёд, чтобы увидеть будущее, или назад, чтобы отметить прошлое.
     </div>
   </div>
@@ -136,6 +146,7 @@
 
 <div id="view">
   <div id="stage"><img id="img" alt=""><div id="draft"></div><div id="flags"></div></div>
+  <div id="edgeFlags"></div>
   <div id="hint"><strong>Карта посадок</strong><span>Добавь фото огорода и обведи грядки.</span><label for="file">Выбрать фото</label></div>
   <div id="zbtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit">⤢</button></div>
   <div id="toast"></div>
@@ -315,6 +326,7 @@ function applyT() {
   T.y = clamp(T.y, r.height * 0.15 - state.H * T.s, r.height * 0.85);
   stage.style.transform = `translate(${T.x}px,${T.y}px) scale(${T.s})`;
   stage.style.setProperty('--inv', 1 / T.s);
+  queueFlagEdges();
 }
 function calcFit() {
   const r = view.getBoundingClientRect();
@@ -434,7 +446,152 @@ function renderFlags() {
     layer.appendChild(marker);
     marker.flag = flag;
   }
+  queueFlagEdges();
 }
+
+// Keep the chips inside the visible map, even while a bottom sheet is open.
+// All coordinates in this section are CSS pixels relative to #view, not image pixels.
+function flagFrame(r) {
+  let bottom=r.height;
+  for (const id of ['panel','groupPanel','listPanel']) {
+    const sheet=$(id);
+    if(sheet.classList.contains('open'))bottom=Math.min(bottom,sheet.getBoundingClientRect().top-r.top);
+  }
+  return {left:0,top:0,right:r.width,bottom:Math.max(0,bottom)};
+}
+function flagPoint(flag) {
+  return {x:T.x+flag.x*state.W*T.s,y:T.y+flag.y*state.H*T.s};
+}
+function focusFlag(flag) {
+  if(!state.img || !dailyFlags().includes(flag))return;
+  const r=view.getBoundingClientRect(), f=flagFrame(r);
+  T.x=f.right/2-flag.x*state.W*T.s;
+  T.y=f.bottom/2-flag.y*state.H*T.s;
+  applyT();
+}
+let edgeFramePending=false;
+function queueFlagEdges() {
+  if(edgeFramePending)return;
+  edgeFramePending=true;
+  requestAnimationFrame(()=>{edgeFramePending=false;renderFlagEdges();});
+}
+function intersects(a,b,gap=0) {
+  return a.left<b.right+gap && a.right>b.left-gap &&
+         a.top<b.bottom+gap && a.bottom>b.top-gap;
+}
+function chipBox(x,y) {
+  // Includes the count badge and a few pixels of separation.
+  return {left:x-27,right:x+27,top:y-21,bottom:y+21};
+}
+function projectFlag(point, frame) {
+  const cx=(frame.left+frame.right)/2,cy=(frame.top+frame.bottom)/2;
+  const dx=point.x-cx,dy=point.y-cy;
+  const tx=dx===0?Infinity:Math.abs((frame.right-cx)/dx);
+  const ty=dy===0?Infinity:Math.abs((frame.bottom-cy)/dy);
+  const t=Math.min(tx,ty);
+  return {x:cx+dx*t,y:cy+dy*t,side:tx<=ty?(dx<0?'left':'right'):(dy<0?'top':'bottom')};
+}
+function chipCandidates(want,frame,obstacles) {
+  const candidates=[want];
+  // Prefer slipping along the same edge to avoid the zoom buttons and toasts.
+  const sides=[want.side,...['left','right','top','bottom'].filter(s=>s!==want.side)];
+  for(const side of sides){
+    const horizontal=side==='top'||side==='bottom';
+    const lo=horizontal?frame.left:frame.top,hi=horizontal?frame.right:frame.bottom;
+    const values=[lo,hi,horizontal?want.x:want.y];
+    for(let v=lo;v<hi;v+=8)values.push(v);
+    for(const box of obstacles){
+      values.push(horizontal?box.left-30:box.top-24,horizontal?box.right+30:box.bottom+24);
+    }
+    for(const v of values){
+      const cross=clamp(v,lo,hi);
+      candidates.push(horizontal?{x:cross,y:frame[side],side}:{x:frame[side],y:cross,side});
+    }
+  }
+  // If an entire edge is occupied (e.g. a wide toast), also try the inset edge
+  // immediately below/above the obstruction, still pointing at the true position.
+  for(const box of obstacles){
+    for(const y of [box.bottom+24,box.top-24])if(y>=frame.top&&y<=frame.bottom)
+      candidates.push({x:want.x,y,side:want.side});
+  }
+  return candidates.sort((a,b)=>{
+    const score=p=>Math.hypot(p.x-want.x,p.y-want.y)+(p.side===want.side?0:30);
+    return score(a)-score(b);
+  });
+}
+function renderFlagEdges() {
+  const layer=$('edgeFlags'), r=view.getBoundingClientRect(), usable=flagFrame(r);
+  const markers=[...$('flags').children];
+  const safe={left:28,right:usable.right-28,top:22,bottom:usable.bottom-22};
+  if(!state.img || !state.W || !state.H || safe.right<=safe.left || safe.bottom<=safe.top){
+    layer.replaceChildren();return;
+  }
+  const obstacles=['zbtns','toast'].filter(id=>$(id).getClientRects().length).map(id=>{
+    const b=$(id).getBoundingClientRect();
+    return {left:b.left-r.left,right:b.right-r.left,top:b.top-r.top,bottom:b.bottom-r.top};
+  });
+  const targets=[];
+  for(const marker of markers){
+    const flag=marker.flag, point=flagPoint(flag), b=marker.getBoundingClientRect();
+    // A clipped sliver isn't useful; retain the normal flag when it is readable.
+    const visibleWidth=Math.min(b.right-r.left,usable.right)-Math.max(b.left-r.left,usable.left);
+    const visibleHeight=Math.min(b.bottom-r.top,usable.bottom)-Math.max(b.top-r.top,usable.top);
+    if(visibleWidth>=8 && visibleHeight>=8 && point.x>=0 && point.x<=usable.right &&
+       point.y>=0 && point.y<=usable.bottom)continue;
+    const want=projectFlag(point,safe);
+    if(!Number.isFinite(want.x) || !Number.isFinite(want.y))continue;
+    const distance=Math.hypot(point.x-usable.right/2,point.y-usable.bottom/2);
+    targets.push({flag,point,want,distance});
+  }
+  targets.sort((a,b)=>a.distance-b.distance);
+  const placed=[];
+  for(const target of targets){
+    // Several flags in the same direction share a chip and a count rather than
+    // covering one another. The closest flag is always the navigation target.
+    const cluster=placed.find(c=>c.rep.want.side===target.want.side &&
+      Math.abs(c.rep.want.x-target.want.x)<46 && Math.abs(c.rep.want.y-target.want.y)<35);
+    if(cluster){cluster.count++;continue;}
+    const pos=chipCandidates(target.want,safe,obstacles).find(p=>
+      !obstacles.some(o=>intersects(chipBox(p.x,p.y),o,3)) &&
+      !placed.some(c=>intersects(chipBox(p.x,p.y),chipBox(c.x,c.y),1)));
+    if(pos){placed.push({...pos,rep:target,count:1});continue;}
+    // A densely packed viewport has finite perimeter: preserve every flag's
+    // presence as the count on the nearest chip if no separate chip fits.
+    if(placed.length){
+      const nearest=placed.reduce((a,b)=>Math.hypot(a.x-target.want.x,a.y-target.want.y)<=
+        Math.hypot(b.x-target.want.x,b.y-target.want.y)?a:b);
+      nearest.count++;
+    }
+  }
+  const chips=placed.map(c=>{
+    const chip=document.createElement('button');chip.type='button';chip.className='edge-flag';
+    chip.style.left=c.x+'px';chip.style.top=c.y+'px';
+    chip.style.setProperty('--direction',Math.atan2(c.rep.point.y-c.y,c.rep.point.x-c.x)+'rad');
+    chip.flag=c.rep.flag;
+    chip.title=c.count===1?'Показать флажок':'Флажков за экраном: '+c.count+' — показать ближайший';
+    chip.setAttribute('aria-label',chip.title);
+    const icon=document.createElement('span');icon.textContent='🚩';icon.setAttribute('aria-hidden','true');
+    const arrow=document.createElement('span');arrow.className='edge-arrow';arrow.setAttribute('aria-hidden','true');
+    chip.append(icon,arrow);
+    if(c.count>1){const badge=document.createElement('span');badge.className='edge-count';badge.textContent=c.count;chip.append(badge);}
+    // Pointer navigation is handled by the existing pan/tap gesture machine.
+    // Keyboard activation still works with a normal accessible button.
+    chip.onclick=e=>{if(e.detail===0)focusFlag(chip.flag);};
+    return chip;
+  });
+  layer.replaceChildren(...chips);
+}
+// Fixed bottom sheets and toasts can change the unobscured region without moving
+// the image or resizing the window. Coalesce these layout changes too.
+if(typeof ResizeObserver==='function'){
+  const flagLayoutObserver = new ResizeObserver(queueFlagEdges);
+  for(const id of ['view','panel','groupPanel','listPanel','toast','zbtns'])flagLayoutObserver.observe($(id));
+}else{
+  const flagLayoutObserver = new MutationObserver(queueFlagEdges);
+  for(const id of ['panel','groupPanel','listPanel','toast'])
+    flagLayoutObserver.observe($(id),{attributes:true,attributeFilter:['class','style'],childList:true});
+}
+
 function toggleFlag(e, p) {
   const hit = [...$('flags').children].reverse().find(marker => {
     const r = marker.getBoundingClientRect();
@@ -584,7 +741,7 @@ function syncGroup(){
 }
 function toggleGroup(z){if(group.has(z.id)) group.delete(z.id);else group.add(z.id);syncGroup();renderZones();}
 function applyGroup(change){for(const z of state.zones) if(group.has(z.id))change(z);save('Настройки выбранных зон');renderZones();renderList();}
-$('mPlan').onclick=()=>{setMode('plan');toast('Коснись карты, чтобы поставить флажок. Коснись флажка, чтобы убрать.');};
+$('mPlan').onclick=()=>{setMode('plan');toast('Коснись карты, чтобы поставить флажок. Коснись флажка на карте, чтобы убрать; указателя за краем — чтобы перейти.');};
 $('mGroup').onclick=()=>setMode('group');
 $('groupAll').onclick=()=>{state.zones.forEach(z=>group.add(z.id));syncGroup();renderZones();};
 $('groupClear').onclick=()=>{group.clear();syncGroup();renderZones();};
@@ -1051,6 +1208,8 @@ function onDown(e) {
   const p = toStage(e.clientX, e.clientY);
   g = { id:e.pointerId, sx:e.clientX, sy:e.clientY, p0:p, t0:{ x:T.x, y:T.y } };
   if (e.pointerType === 'mouse' && (e.button === 1 || e.shiftKey)) { g.type = 'pan'; return; }
+  const edge=e.target.closest('.edge-flag');
+  if(edge){g.type='edgeflag';g.flag=edge.flag;return;}
   if (mode === 'plan') {g.type='flagtap';return;}
   if (mode !== 'draw') { g.type = mode==='weed'?'weedtap':'grouptap'; g.z = zoneAt(p); return; }
   if(shape && cur()){
@@ -1124,7 +1283,7 @@ function onMove(e) {
       if(dist<3 && !g.moved)break;
       g.moved=true; ringsOf(g.z)[g.handle.ringIndex][g.handle.index]=localPoint(g.z,clampPt(p));updateZoneEl(g.z,els.get(g.z.id));
       showLoupe(e,clampPt(p));break;
-    case 'pickPoint':case 'addPoint':case 'flagtap':case 'shapeTap':case 'grouptap':case 'weedtap':
+    case 'pickPoint':case 'addPoint':case 'flagtap':case 'edgeflag':case 'shapeTap':case 'grouptap':case 'weedtap':
       if (dist > 8) g.type = 'pan';
       break;
     case 'pan':
@@ -1208,6 +1367,7 @@ function onUp(e) {
     }
     case 'shapeTap':{const z=zoneAt(p);select(z?.id || null);break;}
     case 'flagtap':toggleFlag(e,p);break;
+    case 'edgeflag':if(Math.hypot(e.clientX-g.sx,e.clientY-g.sy)<=8)focusFlag(g.flag);break;
     case 'grouptap':if(g.z)toggleGroup(g.z);break;
     case 'weedtap': if (g.z) markDone(g.z); break;
     case 'move': case 'rotate': case 'resize': endAction(); break;
